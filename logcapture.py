@@ -44,9 +44,11 @@ CUPS_BACKUP_FILE='/etc/cups/cupsd.conf_orginal'
 LOG_FOLDER_PATH='./'
 LOG_FOLDER_NAME='hplip_troubleshoot_logs'
 LOG_FILES=LOG_FOLDER_PATH + LOG_FOLDER_NAME
+LOG_FILES_PRINT=os.path.join(LOG_FILES, 'print_data') # must live inside LOG_FILES so it is included in the tarball
 TMP_DIR = "/var/spool/cups/tmp"
 USER_NAME =""
 USERS={}
+PRINT_DATA=False
 ################ is_journal() function ##############
 #Capture logs from system journal for Fedora 21 onwards
 
@@ -174,6 +176,7 @@ USAGE = [(__doc__, "", "name", True),
          ("e.g. su -c '%s'"%__mod__,"","summary",True),
          ("[USER INFO]", "", "heading", False),
          ("User name for which logs to be collected:", "--user=<username> ", "option", False),
+         ("Collect print data (raster/BMP dumps from print jobs) as well:", "--print-data", "option", False),
          utils.USAGE_OPTIONS,
          utils.USAGE_HELP,
          utils.USAGE_LOGGING1, utils.USAGE_LOGGING2, utils.USAGE_LOGGING3,
@@ -186,7 +189,7 @@ try:
                     (INTERACTIVE_MODE,),run_as_root_ok=True, quiet=True)
 
     opts, device_uri, printer_name, mode, ui_toolkit, loc = \
-               mod.parseStdOpts('hl:g:r', ['help', 'help-rest', 'help-man', 'help-desc', 'logging=', 'debug','user='],handle_device_printer=False)
+               mod.parseStdOpts('hl:g:r', ['help', 'help-rest', 'help-man', 'help-desc', 'logging=', 'debug','user=', 'print-data'],handle_device_printer=False)
 except getopt.GetoptError as e:
     log.error(e.msg)
     usage()
@@ -218,6 +221,9 @@ for o, a in opts:
 
     elif o == '--user':
         USER_NAME = a
+
+    elif o == '--print-data':
+        PRINT_DATA = True
 
 
 
@@ -267,6 +273,14 @@ for u in USERS:
     sts,out = utils.run('chmod 755  %s/%s'%(LOG_FILES,u))
     if sts != 0:
         log.error("Failed to change permissions for %s/%s."%(LOG_FILES,u))
+
+    if PRINT_DATA:
+        # Destination of the print data (.out, raster dumps) copied later
+        # from the user's ~/.hplip and CUPS tmp dir.
+        sts, out = utils.run('mkdir -p %s/%s'%(LOG_FILES_PRINT,u))
+        if sts != 0:
+           log.error("Failed to create directory =%s. Exiting"%LOG_FILES_PRINT)
+           sys.exit(1)
 
 
 enable_log()
