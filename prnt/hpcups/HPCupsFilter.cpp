@@ -114,8 +114,8 @@ void HPCupsFilter::WriteCBMPHeader (FILE *fp, int width, int height)
     {
         adj_c_width = (width / 4 + 1) * 4;
     }
-    color_raster = new BYTE[adj_c_width * 3];
-    memset (color_raster, 0xFF, adj_c_width * 3);
+    color_raster = new BYTE[(size_t) adj_c_width * 3];
+    memset (color_raster, 0xFF, (size_t) adj_c_width * 3);
     CreateBMPHeader(adj_c_width, height, 3, 8);
     fwrite (&this->bmfh.bfType, 1, sizeof (short), fp);
     fwrite (&this->bmfh.bfSize, 1, sizeof (int), fp);
@@ -140,8 +140,8 @@ void HPCupsFilter::WriteKBMPHeader(FILE *fp, int width, int height)
 
     CreateBMPHeader(adj_k_width, height, 1, 1);
     adj_k_width /= 8;
-    black_raster = new BYTE[adj_k_width];
-    memset (black_raster, 0, adj_k_width);
+    black_raster = new BYTE[(size_t) adj_k_width];
+    memset (black_raster, 0, (size_t) adj_k_width);
 
     fwrite (&this->bmfh.bfType, 1, sizeof (short), fp);
     fwrite (&this->bmfh.bfSize, 1, sizeof (int), fp);
@@ -730,6 +730,13 @@ int HPCupsFilter::processRasterData(cups_raster_t *cups_raster)
        #endif
         current_page_number++;
 
+        // Reject crafted widths before sizing any per-page allocation (CWE-122 / CWE-190)
+        if (cups_header.cupsWidth == 0 || cups_header.cupsWidth > MAX_SANE_RASTER_WIDTH) {
+            dbglog("DEBUG: invalid cupsWidth=%u, canceling job\n", cups_header.cupsWidth);
+            ret_status = JOB_CANCELED;
+            break;
+        }
+
         allocPrinterBuffer(&cups_header);
 
         if (current_page_number == 1) {
@@ -752,11 +759,6 @@ int HPCupsFilter::processRasterData(cups_raster_t *cups_raster)
             }
 
             if (cups_header.cupsColorSpace == CUPS_CSPACE_RGBW) {
-                // Reject crafted widths before sizing allocations (CWE-122 / CWE-190)
-                if (cups_header.cupsWidth == 0 || cups_header.cupsWidth > MAX_SANE_RASTER_WIDTH) {
-                    dbglog("DEBUG: rejecting job, invalid cupsWidth=%u\n", cups_header.cupsWidth);
-                    return JOB_CANCELED;
-                }
                 size_t width = (size_t) cups_header.cupsWidth;
                 rgbRaster = new BYTE[width * 3];
                 if (rgbRaster == NULL) {
