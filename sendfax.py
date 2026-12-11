@@ -565,12 +565,19 @@ else: # NON_INTERACTIVE_MODE
                             elif status == fax.STATUS_CLEANUP:
                                 log.info("\nCleaning up...")
 
-                            elif status in (fax.STATUS_ERROR, fax.STATUS_BUSY, fax.STATUS_COMPLETED):
+                            elif status in (fax.STATUS_ERROR, fax.STATUS_BUSY, fax.STATUS_COMPLETED,
+                                            fax.STATUS_JOB_CANCEL):
                                 cont = False
 
                                 if status  == fax.STATUS_ERROR:
-                                    log.error("Fax send error.")
+                                    log.error("Fax send error: %s" % phone_num if phone_num else "Fax send error.")
                                     service.SendEvent(device_uri, printer_name, EVENT_FAX_JOB_FAIL, prop.username, 0, '')
+                                    sys.exit(1)
+
+                                elif status == fax.STATUS_JOB_CANCEL:
+                                    log.error(phone_num or "Fax job canceled.")
+                                    service.SendEvent(device_uri, printer_name, EVENT_FAX_JOB_CANCELED, prop.username, 0, '')
+                                    sys.exit(1)
 
                                 elif status == fax.STATUS_BUSY:
                                     log.error("Fax device is busy. Please try again later.")

@@ -149,8 +149,13 @@ int auth_cancel_req = 0;  // 0--> authentication cancel is not requested,
 
 
 http_t*    acquireCupsInstance();
+void       _releaseCupsInstance();
 const char *getCupsErrorString(int status);
 void freePrinterList(printer_t *list);
+int addCupsPrinter(char *name, char *device_uri, char *location, char *ppd_file, char *model, char *info);
+int delCupsPrinter(char *pr_name);
+int setDefaultCupsPrinter(char *pr_name);
+int controlCupsPrinter(char *pr_name, int op);
  
 static ssize_t raw_ipp_response_read_callback(raw_ipp  *raw_buffer,ipp_uchar_t *buffer,size_t length);
 static ssize_t raw_ipp_request_callback(volatile raw_ipp  *raw_buffer, ipp_uchar_t *buffer, size_t length);
@@ -179,4 +184,5 @@ HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const 
 int createFaxJob(const char *iDeviceUri, const char *iPrinterName, const char *iFileName);
 ipp_t *networkDoFileRequest(ipp_t *request, char *device_uri, const char *resource,const char *iFilename);
 int getJobStatus(int iJobID, const char *iPrinterName, const char *iDeviceUri);
+ipp_t *faxJobRequest(int job_id, const char *printer_name, const char *device_uri, int cancel);
 # endif //_IPP_H

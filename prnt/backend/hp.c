@@ -644,12 +644,18 @@ static FILE* create_out_file(char* job_id, char* user_name)
     char    fname[256] = {0,};
     FILE  *temp_fp = NULL;
 
+    if (!is_safe_path_component(job_id) || !is_safe_path_component(user_name))
+    {
+        BUG("ERROR: rejected unsafe job_id=[%s] user_name=[%s]\n", job_id, user_name);
+        return NULL;
+    }
+
     snprintf(fname, sizeof(fname), "%s/hp_%s_out_%s_XXXXXX",CUPS_TMP_DIR, user_name, job_id);
     createTempFile(fname, &temp_fp);
 
     if (temp_fp)
     {
-        chmod(fname, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+        fchmod(fileno(temp_fp), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
     }
     else
     {

@@ -52,6 +52,9 @@
 # package_arch=<list of processor architectures> [TYPE_LIST]
 # add_user_to_group=<usermod params> [TYPE_STRING] (leave empty for none) [ex. "-a -G sys" or "-G lp"]
 # open_mdns_port=<command(s) to use to open the mdns multicast port 5353> [TYPE_LIST]
+# close_mdns_port=<command(s) to use to close the mdns multicast port 5353 on uninstall> [TYPE_LIST]
+# open_slp_port=<command(s) to use to open the slp multicast port 427> [TYPE_LIST]
+# close_slp_port=<command(s) to use to close the slp multicast port 427 on uninstall> [TYPE_LIST]
 # acl_rules=1|0 [TYPE_BOOL] # For Karmic+
 #
 # # Version data overrides distro data if present.
@@ -82,6 +85,9 @@
 # package_arch=<list of processor architectures> [TYPE_LIST]
 # add_user_to_group=<usermod params> [TYPE_STRING] (leave empty for none) [ex. "-a -G sys" or "-G lp"]
 # open_mdns_port=<command(s) to use to open the mdns multicast port 5353> [TYPE_LIST]
+# close_mdns_port=<command(s) to use to close the mdns multicast port 5353 on uninstall> [TYPE_LIST]
+# open_slp_port=<command(s) to use to open the slp multicast port 427> [TYPE_LIST]
+# close_slp_port=<command(s) to use to close the slp multicast port 427 on uninstall> [TYPE_LIST]
 # acl_rules=1|0 [TYPE_BOOL] # For Karmic+
 # libdir_path=<lib directory path> [TYPE_STRING] # Used if libdir location is to be provided in 64 bit machines
 # hp_libs_remove_cmd to remove the hp libs 
@@ -5838,14 +5844,14 @@ packages=epm
 # ****************************************
 [ubuntu]
 index=12
-versions=10.04,11.10,12.04,12.10,13.04,13.10,14.04,14.10,15.04,15.10,16.04,16.10,17.04,17.10,18.04,18.10,19.04,19.10,20.04,20.10,21.04,21.10,22.04,22.10,23.04,23.10,24.04
+versions=10.04,11.10,12.04,12.10,13.04,13.10,14.04,14.10,15.04,15.10,16.04,16.10,17.04,17.10,18.04,18.10,19.04,19.10,20.04,20.10,21.04,21.10,22.04,22.10,23.04,23.10,24.04,26.04
 display_name=Ubuntu
 alt_names=kubuntu,edubuntu,xubuntu
 display=1
 notes=
 package_mgrs=dpkg,apt-get,synaptic,update-manager,adept,aptitude,adept-updater
 package_mgr_cmd=sudo apt-get install --assume-yes $packages_to_install
-pre_depend_cmd=sudo dpkg --configure -a,sudo apt-get install --yes --force-yes -f,sudo apt-get update,gsettings set org.gnome.mutter check-alive-timeout 1200000
+pre_depend_cmd=sudo dpkg --configure -a,sudo apt-get install --yes --force-yes -f,sudo apt-get update,sudo apt-get install lsb-release,gsettings set org.gnome.mutter check-alive-timeout 120000
 post_depend_cmd=
 hp_libs_remove_cmd= sudo apt-get remove libhpmud0 libsane-hpaio printer-driver-postscript-hp
 scanjet_depend_cmd=sudo apt-get install --assume-yes python-pip,sudo pip2 install --upgrade pip,sudo apt-get install --assume-yes libleptonica-dev,sudo apt-get install --assume-yes tesseract-ocr,sudo apt-get install --assume-yes libtesseract-dev,sudo -H pip2 install tesserocr,sudo apt-get install --assume-yes tesseract-ocr-all,sudo apt-get install --assume-yes libzbar-dev,sudo apt-get install --assume-yes python-zbar,sudo -H pip2 install opencv-python,sudo -H pip2 install PyPDF2,sudo -H pip2 install imutils,sudo -H pip2 install pypdfocr,sudo -H pip2 install scikit-image,sudo -H pip2 install scipy
@@ -5859,6 +5865,10 @@ udev_mode_fix=1
 ppd_dir=
 fix_ppd_symlink=0
 drv_dir=/usr/share/cups/drv/HP
+open_mdns_port=/bin/bash ./init-ufw-firewall 5353
+close_mdns_port=/bin/bash ./close-ufw-firewall 5353
+open_slp_port=/bin/bash ./init-ufw-firewall 427
+close_slp_port=/bin/bash ./close-ufw-firewall 427
 
 # ********************
 [ubuntu:10.04]
@@ -7603,10 +7613,9 @@ udev_mode_fix=1
 ppd_dir=/usr/share/ppd/HP
 fix_ppd_symlink=0
 drv_dir=/usr/share/cups/drv/HP
-ui_toolkit=qt5
+ui_toolkit=qt4
 native_cups=1
 acl_rules=1
-pre_install_cmd= sudo ln -sf /usr/bin/python3 /usr/bin/python
 #scanjet_depend_cmd=sudo apt-get install --assume-yes python-pip,sudo pip2 install --upgrade pip,sudo apt-get install --assume-yes libleptonica-dev,sudo apt-get install --assume-yes tesseract-ocr,sudo apt-get install --assume-yes libtesseract-dev,sudo -H pip2 install tesserocr,sudo apt-get install --assume-yes tesseract-ocr-all,sudo apt-get install --assume-yes libzbar-dev,sudo apt-get install --assume-yes python-zbar,sudo -H pip2 install opencv-python,sudo -H pip2 install PyPDF2,sudo -H pip2 install imutils,sudo -H pip2 install pypdfocr,sudo -H pip2 install scikit-image,sudo -H pip2 install scipy
 #scanjet_py3_depend_cmd=sudo apt-get install --assume-yes python3-pip,sudo pip3 install --upgrade pip,sudo apt-get install --assume-yes libleptonica-dev,sudo apt-get install --assume-yes tesseract-ocr,sudo apt-get install --assume-yes libtesseract-dev,sudo -H pip3 install tesserocr,sudo apt-get install --assume-yes tesseract-ocr-all,sudo -H pip3 install opencv-python,sudo -H pip3 install PyPDF2,sudo -H pip3 install imutils,sudo -H pip3 install ocrmypdf,sudo -H pip3 install scikit-image,sudo -H pip3 install scipy
 
@@ -9279,6 +9288,16 @@ packaged_version=3.24.10
 scanjet_py3_depend_cmd=sudo apt install python3-numpy,sudo apt install python3-scipy,sudo apt install python3-pypdf2,sudo apt install python3-opencv,sudo apt install ocrmypdf,sudo apt install python3-skimage,sudo apt-get install --assume-yes libleptonica-dev,sudo apt-get install --assume-yes tesseract-ocr,sudo apt-get install --assume-yes libtesseract-dev,sudo apt-get install --assume-yes qpdf
 release_date=25/04/2024
 same_as_version=23.10
+# ****************************************
+[ubuntu:26.04]
+
+code_name= Resolute Raccoon
+supported=1
+packaged_version=3.26.7
+scanjet_py3_depend_cmd=sudo apt install python3-numpy,sudo apt install python3-scipy,sudo apt install python3-pypdf2,sudo apt install python3-opencv,sudo apt install ocrmypdf,sudo apt install python3-skimage,sudo apt-get install --assume-yes libleptonica-dev,sudo apt-get install --assume-yes tesseract-ocr,sudo apt-get install --assume-yes libtesseract-dev,sudo apt-get install --assume-yes qpdf
+release_date=04/08/2026
+same_as_version=24.04
+ui_toolkit=qt5
 # ****************************************
 
 [debian]

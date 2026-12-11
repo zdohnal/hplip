@@ -702,8 +702,10 @@ def getFaxPPDFile(mq, model):
         else:
             log.error("Unable to locate the HPLIP Fax PPD file: %s.ppd.gz file."%expected_fax_ppd_name)
 
-    finally:
-        return fax_ppd,expected_fax_ppd_name, nick
+    except Exception as e:
+        log.error("getFaxPPDFile failed: %s" % e)
+
+    return fax_ppd,expected_fax_ppd_name, nick
 
 
 
@@ -909,7 +911,9 @@ def addPrinter(printer_name, device_uri, location, ppd_file, model, info):
         log.error("PPD file '%s' not found." % ppd_file)
         return (-1, "PPD file not found")
 
-    return cupsext.addPrinter(printer_name, device_uri, location, ppd_file, model, info)
+    result = cupsext.addPrinter(printer_name, device_uri, location, ppd_file, model, info)
+    log.debug("cupsext.addPrinter() returned: %r" % (result,))  # real IPP status is collapsed to 0/1 before this point
+    return result
 
 def delPrinter(printer_name):
     setPasswordPrompt("You do not have permission to delete a printer. You need authentication.")
@@ -963,6 +967,7 @@ def cups_operation(operation_func, mode, ui_toolkit, ui_obj, *cups_op_args):
     while cnt < 3:
         cnt += 1
         result, status_str = operation_func(*cups_op_args)
+        log.debug("cups_operation attempt %d: result=%r IPP_FORBIDDEN=%r status_str=%r" % (cnt, result, IPP_FORBIDDEN, status_str))
         if result != IPP_FORBIDDEN:
             break
         else:
@@ -973,7 +978,10 @@ def cups_operation(operation_func, mode, ui_toolkit, ui_obj, *cups_op_args):
                 elif ui_toolkit == 'qt3':
                     ui_obj.FailureUI("<b>Could not connect to CUPS Server due to insufficient privileges.</b><p>Try with valid user")
                 else:
-                    from ui4 import ui_utils
+                    try:
+                        from ui5 import ui_utils  # call sites pass the literal 'qt4' regardless of the ui4/ui5 tree actually installed
+                    except ImportError:
+                        from ui4 import ui_utils
                     ui_utils.FailureUI(ui_obj, "<b>Could not connect to CUPS Server due to insufficient privileges.</b><p>Try with valid user")
 
     return result, status_str

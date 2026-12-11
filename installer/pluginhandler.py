@@ -20,6 +20,8 @@
 #
 
 import os
+import re
+import shlex
 import shutil
 import hashlib
 
@@ -37,16 +39,12 @@ def get_checksum(s):
 
 PLUGIN_STATE_FILE = '/var/lib/hp/hplip.state'
 PLUGIN_FALLBACK_LOCATION = 'https://developers.hp.com/sites/default/files/'
+PLUGINS_PAGE_URL = 'https://developers.hp.com/hp-linux-imaging-and-printing/plugins'
 
-# Versions where the HP Developer Portal CDN uses a YYYY-MM date subdirectory.
-# Old versions (<=3.24.x) use PLUGIN_FALLBACK_LOCATION directly (no date dir).
-# Add new entries here whenever a new plugin is published on developers.hp.com.
-PLUGIN_FALLBACK_URLS = {
-    '3.25.2': 'https://developers.hp.com/sites/default/files/2025-04/hplip-3.25.2-plugin.run',
-    '3.25.6': 'https://developers.hp.com/sites/default/files/2025-08/hplip-3.25.6-plugin.run',
-    '3.25.8': 'https://developers.hp.com/sites/default/files/2025-11/hplip-3.25.8-plugin.run',
-    '3.26.4': 'https://developers.hp.com/sites/default/files/2026-05/hplip-3.26.4-plugin.run',
-}
+# The HP Developer Portal CDN publishes newer plugins (>=3.25.x) under a YYYY-MM
+# date subdirectory that can't be derived from the version number (it reflects
+# whenever HP uploaded the file, not the version's release month), so the exact
+# URL is resolved dynamically in __discoverFallbackUrl() by scraping PLUGINS_PAGE_URL.
 
 WGET_FALLBACK_HEADERS = (
     "--user-agent='Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0'"
@@ -212,7 +210,7 @@ class PluginHandle(object):
     def __getPluginInformation(self, callback=None):
         status, url, check_sum = ERROR_NO_NETWORK, '', ''
 
-        if self.__plugin_conf_file.startswith('http://'):
+        if self.__plugin_conf_file.startswith('https://'):
             if not utils.check_network_connection():
                 log.error("Network connection not detected.")
                 return ERROR_NO_NETWORK, '', 0
@@ -226,7 +224,7 @@ class PluginHandle(object):
                 else:
                     wget = utils.which("wget", True)
                     if wget:
-                        status, output = utils.run("%s --timeout=60 --output-document=%s %s --cache=off" %(wget, local_conf, self.__plugin_conf_file))
+                        status, output = utils.run("%s --timeout=60 --output-document=%s %s --cache=off" %(wget, local_conf, shlex.quote(self.__plugin_conf_file)))
                         if status:
                             log.error("Plugin download failed with error code = %d" %status)
                             return status, url, check_sum
@@ -275,6 +273,41 @@ class PluginHandle(object):
         return digsig_sts, error_str
 
 
+    def __discoverFallbackUrl(self, wget):
+        # Scrape the live plugins listing page instead of guessing the date subdirectory.
+        if not wget:
+            return None
+
+        local_page_fp, local_page = utils.make_temp_file()
+        try:
+            cmd = "%s --cache=off %s --timeout=30 --output-document=%s %s" % (
+                wget, WGET_FALLBACK_HEADERS, local_page, PLUGINS_PAGE_URL)
+            log.debug(cmd)
+            status, _output = utils.run(cmd)
+            if status != 0 or not os.path.exists(local_page):
+                return None
+
+            with open(local_page, 'rb') as f:
+                html = f.read().decode('utf-8', 'ignore')
+
+            # Restrict the date-subdirectory capture to a safe URL charset (no spaces/shell
+            # metacharacters) so a compromised/defaced page can't inject wget arguments downstream.
+            pattern = r'href="(https://developers\.hp\.com/sites/default/files/[A-Za-z0-9._/-]*/hplip-%s-plugin\.run)"' % re.escape(self.__required_version)
+            match = re.search(pattern, html)
+            if match is None:
+                log.debug("Plugins page fetched successfully but no download link found for version %s" % self.__required_version)
+                return None
+            return match.group(1)
+
+        except (IOError, OSError) as e:
+            log.error("Failed to discover plugin URL from plugins page: %s" % e)
+            return None
+        finally:
+            os.close(local_page_fp)
+            if os.path.exists(local_page):
+                os.remove(local_page)
+
+
     def __setPluginConfFile(self):
         home = sys_conf.get('dirs', 'home')
 
@@ -285,7 +318,7 @@ class PluginHandle(object):
             self.__plugin_conf_file = "file://" + os.path.join(home, 'plugin.conf')
 
         else:
-            self.__plugin_conf_file = "http://hplip.sf.net/plugin.conf"
+            self.__plugin_conf_file = "https://hplip.sf.net/plugin.conf"
 
 
 #################### Public functions ########################
@@ -326,7 +359,7 @@ class PluginHandle(object):
             else:
                 wget = utils.which("wget", True)
                 if wget:
-                    cmd = "%s --cache=off -P %s %s" % (wget,self.__plugin_path,src)
+                    cmd = "%s --cache=off -P %s %s" % (wget,self.__plugin_path,shlex.quote(src))
                     log.debug(cmd)
                     status, output = utils.run(cmd)
                     log.debug("wget returned: %d" % status)
@@ -334,10 +367,11 @@ class PluginHandle(object):
                 #Check whether plugin is accessible in Openprinting.org website otherwise dowload plugin from alternate location.
                 if status != 0 or os_utils.getFileSize(plugin_file) <= 0:
                     using_fallback = True
-                    src = (PLUGIN_FALLBACK_URLS.get(self.__required_version) or
+                    src = (self.__discoverFallbackUrl(wget) or
                            os.path.join(PLUGIN_FALLBACK_LOCATION, self.__plugin_name))
                     log.info("Plugin is not accessible. Trying to download it from fallback location: [%s]" % src)
-                    cmd = "%s --cache=off %s -P %s %s" % (wget, WGET_FALLBACK_HEADERS, self.__plugin_path, src)
+                    # src may originate from scraped HTML; quote it so it can't inject extra wget arguments.
+                    cmd = "%s --cache=off %s -P %s %s" % (wget, WGET_FALLBACK_HEADERS, self.__plugin_path, shlex.quote(src))
                     log.debug(cmd)
                     status, output = utils.run(cmd)
 
@@ -366,9 +400,11 @@ class PluginHandle(object):
                 status, filename = utils.download_from_network(digsig_url, digsig_file, True)
             else:
                 if using_fallback:
-                    cmd = "%s --cache=off %s -P %s %s" % (wget, WGET_FALLBACK_HEADERS, self.__plugin_path, digsig_url)
+                    # digsig_url is derived from the (possibly scraped) src; quote it for the same reason.
+                    cmd = "%s --cache=off %s -P %s %s" % (wget, WGET_FALLBACK_HEADERS, self.__plugin_path, shlex.quote(digsig_url))
                 else:
-                    cmd = "%s --cache=off -P %s %s" % (wget, self.__plugin_path, digsig_url)
+                    # digsig_url is src (from plugin.conf) + '.asc'; quote it for the same reason.
+                    cmd = "%s --cache=off -P %s %s" % (wget, self.__plugin_path, shlex.quote(digsig_url))
                 log.debug(cmd)
                 status, output = utils.run(cmd)
         except IOError as e:

@@ -869,6 +869,10 @@ class SendFaxDialog(QDialog, Ui_Dialog):
                 self.SendFaxTimer.stop()
 
                 if status == fax.STATUS_ERROR:
+                    if arg:
+                        self.addStatusMessage(self.__tr("Fax send error (%s)") % arg, self.error_icon)
+                        self.dev.sendEvent(EVENT_FAX_JOB_FAIL, self.printer_name, 0, '')
+                        continue
                     result_code, error_state = self.dev.getPML(pml.OID_FAX_DOWNLOAD_ERROR)
                     #FailureUI(self, self.__tr("<b>Fax send error (%s).</b><p>" % pml.DN_ERROR_STR.get(error_state, "Unknown error")))
                     if error_state == pml.DN_ERROR_NONE:
@@ -890,7 +894,7 @@ class SendFaxDialog(QDialog, Ui_Dialog):
                     self.dev.sendEvent(EVENT_FAX_JOB_FAIL, self.printer_name, 0, '')
 
                 elif status == fax.STATUS_JOB_CANCEL:
-                    self.addStatusMessage(self.__tr("(Fax Job Cancelled)"), self.error_icon)
+                    self.addStatusMessage(arg or self.__tr("(Fax Job Cancelled)"), self.error_icon)
                     self.dev.sendEvent(EVENT_FAX_JOB_FAIL, self.printer_name, 0, '')  
 
                 elif status == fax.STATUS_BUSY:
@@ -1050,5 +1054,4 @@ class SendFaxDialog(QDialog, Ui_Dialog):
 
     def __tr(self,s,c = None):
         return qApp.translate("SendFaxDialog",s.encode('utf-8'),c)
-
 

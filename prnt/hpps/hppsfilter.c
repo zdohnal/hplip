@@ -75,6 +75,16 @@ static void get_LogLevel ()
 }
 
 
+/* reject job-id values that could escape DBG_TMP_FOLDER when concatenated
+ * into the open_dbg_outfile() path template. */
+static int is_safe_path_component(const char *s)
+{
+    if (s == NULL || s[0] == '\0')
+        return 0;
+
+    return strchr(s, '/') == NULL;
+}
+
 /* create ps file for debugging purpose using job id */
 static void open_dbg_outfile(char* szjob_id)
 {
@@ -82,9 +92,18 @@ static void open_dbg_outfile(char* szjob_id)
     if (g_savepsfile & SAVE_PS_FILE)
     {
         char    sfile_name[FILE_NAME_SIZE] = {0};
+
+        if (!is_safe_path_component(szjob_id))
+        {
+            fprintf(stderr, "WARNING: hpps rejected unsafe job-id for PRN log file: [%s]\n",
+                    szjob_id ? szjob_id : "(null)");
+            return;
+        }
+
         sprintf(sfile_name, "%s/%s_%s.out", DBG_TMP_FOLDER,DBG_PSFILE, szjob_id);
         g_fp_outdbgps= fopen(sfile_name, "w");
-        chmod(sfile_name, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+        if (g_fp_outdbgps != NULL)
+            fchmod(fileno(g_fp_outdbgps), S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
     }
 }
 
@@ -180,17 +199,11 @@ static int Dump_tempbookletfile (void *pBuffer, size_t size)
  *      @return update ppd_values array values as 1 if attribute found in ppd and -1 if attribute not found in ppd
 
 */
-char finalstr[32]={0};
-
 static char * GetPPDValues()
 {
   static char ppd_values[15] = {0},
                 *bytes         = NULL;
     unsigned int count         = 0;
-    char *newstring = NULL;
-    char *tkstr=NULL;
-    int  len = 9;
-    int  i=0;
 
     
     /* Getting the PPD file                  */
@@ -264,17 +277,9 @@ static char * GetPPDValues()
           /* Checking AlternativeLetterheadMode in PPD */
           if((strstr(bytes, "AlternativeLetterheadMode")) != NULL)
             ppd_values[13] = 1;
-          if((newstring = strstr(bytes, "DefaultHPUserAccessCode: Custom.")) != NULL){
-            tkstr=strtok(newstring,"*");
-            newstring=strstr(tkstr,".");
-            for(i=0;i<strlen(newstring);i++){
-               if(newstring[i]=='\n')
-                  break;
-            }
-            strncpy(finalstr, &newstring[1], sizeof(finalstr) - 1);
-            finalstr[sizeof(finalstr) - 1] = '\0';
+          /* Checking HPUserAccessCode (embedded job accounting) in PPD */
+          if((strstr(bytes, "HPUserAccessCode")) != NULL)
             ppd_values[12] = 1;
-          }
           ppd_values[14] = '\0';
           free(bytes);
           /* Closing the PPD file                */
@@ -323,6 +328,45 @@ static signed char RemoveCharacters(char input_slot[])
 }
 
 
+/* Escapes '"'/'\' and strips CR/LF/ESC/control chars so untrusted text cannot break out
+   of a PJL quoted string literal or inject a new PJL line/language-switch sequence. */
+static void EscapePjlString(const char *input, char *output, size_t output_size)
+{
+    size_t i = 0, o = 0;
+
+    if (output_size == 0)
+        return;
+
+    if (input == NULL)
+    {
+        output[0] = '\0';
+        return;
+    }
+
+    while (input[i] != '\0' && o < output_size - 1)
+    {
+        unsigned char c = (unsigned char)input[i];
+
+        /* Drop control characters (CR, LF, ESC, etc.) entirely - PJL has no escape
+           convention for them, so stripping is the only safe option. */
+        if (c < 0x20 || c == 0x7f)
+        {
+            i++;
+            continue;
+        }
+
+        if (c == '"' || c == '\\')
+        {
+            if (o >= output_size - 2)
+                break;
+            output[o++] = '\\';
+        }
+        output[o++] = (char)c;
+        i++;
+    }
+    output[o] = '\0';
+}
+
 /*
 	This function would write PLJheader
  *      char **argument = argv
@@ -331,23 +375,30 @@ static signed char RemoveCharacters(char input_slot[])
 static void WriteHeader(char **argument)
 {
     char buffer[MAX_BUFFER] = {0};
+    char safe_username[MAX_BUFFER] = {0};
+    char safe_title[MAX_BUFFER] = {0};
+    char safe_jobid[MAX_BUFFER] = {0};
     int n;
     
     /*		Writing Header Information
     argument[1] = JOB ID , argument[2]= USERNAME,  argument[3] = TITLE		*/
+    EscapePjlString(argument[1], safe_jobid, sizeof(safe_jobid));
+    EscapePjlString(argument[2], safe_username, sizeof(safe_username));
+    EscapePjlString(argument[3], safe_title, sizeof(safe_title));
+
     hpwrite("\x1b%-12345X@PJL JOBNAME=", strlen("\x1b%-12345X@PJL JOBNAME="));
     
-    n = snprintf(buffer, sizeof(buffer), "hplip_%s_%s\x0a", argument[2], argument[1]);
+    n = snprintf(buffer, sizeof(buffer), "hplip_%s_%s\x0a", safe_username, safe_jobid);
     if (n >= (int)sizeof(buffer))
         fprintf(stderr, "HP PS filter func = WriteHeader : WARNING hplip_user_jobid truncated\n");
     hpwrite(buffer, strlen(buffer));
     memset(buffer, 0, sizeof(buffer));
-    n = snprintf(buffer, sizeof(buffer), "@PJL SET USERNAME=\"%s\"\x0a", argument[2]);
+    n = snprintf(buffer, sizeof(buffer), "@PJL SET USERNAME=\"%s\"\x0a", safe_username);
     if (n >= (int)sizeof(buffer))
         fprintf(stderr, "HP PS filter func = WriteHeader : WARNING USERNAME truncated\n");
     hpwrite(buffer, strlen(buffer));
     memset(buffer, 0, sizeof(buffer));
-    n = snprintf(buffer, sizeof(buffer), "@PJL SET JOBNAME=\"%s\"\x0a", argument[3]);
+    n = snprintf(buffer, sizeof(buffer), "@PJL SET JOBNAME=\"%s\"\x0a", safe_title);
     if (n >= (int)sizeof(buffer))
         fprintf(stderr, "HP PS filter func = WriteHeader : WARNING JOBNAME truncated\n");
     hpwrite(buffer, strlen(buffer));
@@ -462,13 +513,15 @@ static unsigned char WriteJobAccounting(char **argument, int num_options, cups_o
        char buffer[MAX_BUFFER]     = {0},
             name[100]              = {0},
             outstr[200]            = {0},
-            input_slot[MAX_BUFFER] = {0};
+            input_slot[MAX_BUFFER] = {0},
+            safe_username[MAX_BUFFER] = {0};
        const char *val             = NULL;
        time_t t;
        struct tm *tmp;
 
 
-       int n = snprintf(buffer, sizeof(buffer), "@PJL SET JOBATTR=\"JobAcct1=%s\"\x0a", argument[2]);
+       EscapePjlString(argument[2], safe_username, sizeof(safe_username));
+       int n = snprintf(buffer, sizeof(buffer), "@PJL SET JOBATTR=\"JobAcct1=%s\"\x0a", safe_username);
        if (n >= (int)sizeof(buffer))
            fprintf(stderr, "HP PS filter func = WriteJobAccounting : WARNING JobAcct1 truncated\n");
        hpwrite(buffer, strlen(buffer));
@@ -541,7 +594,7 @@ static unsigned char WriteJobAccounting(char **argument, int num_options, cups_o
             hpwrite(buffer, strlen(buffer));
             memset(buffer, 0, sizeof(buffer));
 
-            snprintf(buffer, sizeof(buffer), "@PJL SET JOBATTR=\"JobAcct8=%s\"\x0a", argument[2]);
+            snprintf(buffer, sizeof(buffer), "@PJL SET JOBATTR=\"JobAcct8=%s\"\x0a", safe_username);
             hpwrite(buffer, strlen(buffer));
             memset(buffer, 0, sizeof(buffer));
             fprintf(stderr, "HP PS filter func = WriteJobAccounting    : WRITING JOB ACCOUNTING INFO\n");
@@ -1010,6 +1063,48 @@ static void  WriteHPPJLTRUEBLACK(int num_options, cups_option_t *options)
 }
 
 /*
+	This function writes embedded job accounting (JobAcct17) using the
+ *      job's resolved HPUserAccessCode value, falling back to the PPD default.
+ *      int num_options = No. of options, cups_option_t *options= options
+
+*/
+static void WriteJobAcct17EmbeddedAccounting(int num_options, cups_option_t *options)
+{
+  char input_slot[MAX_BUFFER] = {0};
+  const char *val             = NULL;
+  const char *code            = NULL;
+
+  if((val = cupsGetOption("HPUserAccessCode", num_options, options)) == NULL)
+    val = GetOptionValue("DefaultHPUserAccessCode");
+
+  if(val == NULL)
+  {
+    fprintf(stderr, "HP PS filter func = WriteJobAcct17EmbeddedAccounting : NO HPUserAccessCode VALUE\n");
+    return;
+  }
+
+  strncpy(input_slot, val, sizeof(input_slot) - 1);
+  code = strstr(input_slot, "Custom.");
+  code = code ? code + strlen("Custom.") : input_slot;
+
+  if(strlen(code) == 0 || strcmp(code, "None") == 0)
+  {
+    fprintf(stderr, "HP PS filter func = WriteJobAcct17EmbeddedAccounting : NO ACCESS CODE SET\n");
+    return;
+  }
+
+  char buffer[MAX_BUFFER] = {0};
+  char safe_code[MAX_BUFFER] = {0};
+  EscapePjlString(code, safe_code, sizeof(safe_code));
+  int n = snprintf(buffer, sizeof(buffer), "@PJL SET JOBATTR=\"JobAcct17=%s\"\x0a", safe_code);
+  if (n >= (int)sizeof(buffer))
+      fprintf(stderr, "HP PS filter func = WriteJobAcct17EmbeddedAccounting : WARNING JobAcct17 truncated\n");
+  hpwrite(buffer, strlen(buffer));
+  fprintf(stderr, "HP PS filter func = WriteJobAcct17EmbeddedAccounting : WRITING EMBEDDED ACCOUNTING INFO\n");
+  return;
+}
+
+/*
 	This function writes AlternativeLetterheadMode information
  *      int num_options = No. of options, cups_option_t *options= options
 
@@ -1151,13 +1246,8 @@ int main (int argc, char **argv)
 
          if(ppd_values[1] == 1)
              WriteJobAccounting(argv, num_options, options);
-         if( ( (strstr(argv[5], "HPUserAccessCode=Custom"))!=NULL) && (ppd_values[12] == 1))
-         {   
-             sprintf(buffer, "@PJL SET JOBATTR=\"JobAcct17=%s\"\x0a", finalstr);
-             hpwrite(buffer, strlen(buffer));
-             memset(buffer, 0, sizeof(buffer));
-
-         }
+         if(ppd_values[12] == 1)
+             WriteJobAcct17EmbeddedAccounting(num_options, options);
          if(ppd_values[2] == 1)
              WriteBornOnDate();
          if(ppd_values[3] == 1)

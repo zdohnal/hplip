@@ -249,7 +249,25 @@ int  ProcessRasterData (cups_raster_t *cups_raster, int fdFax)
         {
             widthMMR = 2528;
         }              
-        iInputBufSize = widthMMR * cups_header.cupsHeight;
+
+        // HPFax2/HPFax4 pin widthMMR below cupsWidth, which would overflow RGB2Gray()'s per-row write.
+        if (widthMMR <= 0 || cups_header.cupsWidth > (unsigned int) widthMMR)
+        {
+            BUG ("cupsWidth %u exceeds row stride widthMMR=%d\n", cups_header.cupsWidth, widthMMR);
+            goto BUGOUT;
+        }
+
+        {
+            size_t sizeInputBuf;
+            if (!safe_mul_size_t ((size_t) widthMMR, (size_t) cups_header.cupsHeight, &sizeInputBuf) ||
+                sizeInputBuf == 0 || sizeInputBuf > (size_t) INT_MAX)
+            {
+                BUG ("page buffer size invalid/overflowed: widthMMR=%d cupsHeight=%u\n",
+                     widthMMR, cups_header.cupsHeight);
+                goto BUGOUT;
+            }
+            iInputBufSize = (int) sizeInputBuf;
+        }
 
         pInputBuf = (LPBYTE) malloc (iInputBufSize);
         if (pInputBuf == NULL)
@@ -443,13 +461,16 @@ int ProcessTiffData(int fromFD, int toFD, char* user_name)
     int bytes_read = 0;
     char hpTiffFileName[MAX_FILE_PATH_LEN];
     long input_file_size = 0;
-    FILE* pFilePtrFax;
-    snprintf(hpTiffFileName,sizeof(hpTiffFileName), "%s/hp_%s_fax_tiffXXXXXX",CUPS_TMP_DIR,user_name);
+    FILE* pFilePtrFax = NULL;
+    {
+        const char *safe_user_name = is_safe_path_component(user_name) ? user_name : "unknown";
+        snprintf(hpTiffFileName,sizeof(hpTiffFileName), "%s/hp_%s_fax_tiffXXXXXX",CUPS_TMP_DIR,safe_user_name);
+    }
 
 
 //    fdTiff = mkstemp (hpTiffFileName);
     fdTiff = createTempFile(hpTiffFileName, &pFilePtrFax);
-    if (fdTiff < 0)
+    if (fdTiff < 0 || pFilePtrFax == NULL)
     {
         BUG("ERROR: Unable to open Fax output file - %s for writing\n", hpTiffFileName);
         return 1;
@@ -646,7 +667,7 @@ int main (int argc, char **argv)
     int                 fd = 0;
     int                 fdFax = -1;
     int i = 0;
-    FILE                *pFilePtrFax;
+    FILE                *pFilePtrFax = NULL;
     cups_raster_t       *cups_raster;
     ppd_file_t          *ppd;
     ppd_attr_t          *attr;
@@ -677,17 +698,20 @@ int main (int argc, char **argv)
          i++;
     }
 
-    snprintf(hpFileName,sizeof(hpFileName),"%s/hp_%s_fax_Log_XXXXXX",CUPS_TMP_DIR, argv[2]);
+    {
+        const char *safe_user_name = is_safe_path_component(argv[2]) ? argv[2] : "unknown";
+        snprintf(hpFileName,sizeof(hpFileName),"%s/hp_%s_fax_Log_XXXXXX",CUPS_TMP_DIR, safe_user_name);
+    }
 
 //    fdFax = mkstemp (hpFileName);
     fdFax = createTempFile(hpFileName, &pFilePtrFax);
-    if (fdFax < 0)
+    if (fdFax < 0 || pFilePtrFax == NULL)
     {
          BUG ("ERROR: Unable to open Fax output file - %s for writing\n", hpFileName);
          return 1;
     }
     else
-        chmod(hpFileName, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP );
+        fchmod(fileno(pFilePtrFax), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP );
 
     /*********** MAIN ***********/
 

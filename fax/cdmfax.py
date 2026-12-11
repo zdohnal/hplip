@@ -302,7 +302,40 @@ class CDMFaxSendThread(FaxSendThread):
         else:
             self.http_host = 'localhost:8080'
 
-        print(fax_file_list)
+        log.debug("CDM fax file list: %s" % (fax_file_list,))
+
+    def monitor_fax_job(self, job_id):
+        deadline = time.time() + 900
+        cancel_requested = False
+        while time.time() < deadline:
+            if self.check_for_cancel() and not cancel_requested:
+                try:
+                    cupsext.cancelFaxOutJob(job_id, self.printer_name, self.device_uri)
+                except RuntimeError as error:
+                    return 'error', 'Fax outcome unknown: cancellation failed: %s' % error
+                cancel_requested = True
+            try:
+                job_state, reasons, message = cupsext.getFaxJobState(
+                    job_id, self.printer_name, self.device_uri)
+            except RuntimeError as error:
+                return 'error', 'Fax outcome unknown for device job %d: %s' % (job_id, error)
+            detail = '; '.join(value for value in (reasons, message)
+                               if value)
+            log.debug("CDM fax device job %d: state=%d, %s" %
+                      (job_id, job_state, detail))
+            if job_state == 9:
+                if 'job-completed-with-errors' in reasons:
+                    return 'error', 'Fax device job %d completed with errors: %s' % (job_id, detail)
+                return 'completed', detail
+            if job_state == 8:
+                return 'error', 'Fax device job %d aborted: %s' % (job_id, detail)
+            if job_state == 7:
+                return 'canceled', 'Fax device job %d canceled: %s' % (job_id, detail)
+            if job_state not in (3, 4, 5, 6):
+                return 'error', 'Fax outcome unknown: invalid job state %r' % job_state
+            time.sleep(2)
+        return 'error', ('Fax outcome unknown: monitoring device job %d timed out. '
+                         'The printer may still send it; check the device before retrying.' % job_id)
 
     def run(self):
 
@@ -326,6 +359,7 @@ class CDMFaxSendThread(FaxSendThread):
 
         state = STATE_READ_SENDER_INFO
         error_state = STATUS_ERROR
+        error_detail = ''
         self.rendered_file_list = []
         num_tries = 0
 
@@ -350,7 +384,7 @@ class CDMFaxSendThread(FaxSendThread):
             # ----------------------------- Error (130, 0, 0)
             elif state == STATE_ERROR:
                 log.error("Error, aborting.")
-                self.write_queue((error_state, 0, ''))
+                self.write_queue((error_state, 0, error_detail))
                 state = STATE_CLEANUP
 
             # ------------------------------ Busy (25, 0, 0)
@@ -431,6 +465,7 @@ class CDMFaxSendThread(FaxSendThread):
                 FAX_SEND_STATE_CLOSE_SESSION = 170
 
                 monitor_state = False
+                aJobID = 0
                 fax_send_state = FAX_SEND_STATE_DEVICE_OPEN
 
                 while fax_send_state != FAX_SEND_STATE_DONE:
@@ -470,17 +505,45 @@ class CDMFaxSendThread(FaxSendThread):
 
                     elif fax_send_state == FAX_SEND_STATE_BEGINJOB: # -------------- BeginJob (110, 50, 0)
                      
+                        if not hasattr(cupsext, 'getFaxJobState') or not hasattr(cupsext, 'cancelFaxOutJob'):
+                            error_detail = 'CDM fax monitoring requires the updated cupsext native extension.'
+                            log.error(error_detail)
+                            fax_send_state = FAX_SEND_STATE_ERROR
+                            continue
                         faxnum = recipient['fax']
+                        log.debug("CDM fax: submitting %d bytes from %s to device %s" %
+                                  (os.path.getsize(self.f), self.f, self.device_uri))
                         aJobID = cupsext.sendFaxOutJob(self.device_uri,self.printer_name,self.f,faxnum) 
-                        fax_send_state = FAX_SEND_STATE_ENDJOB
+                        log.debug("CDM fax: submission returned device job ID=%r" %
+                                  aJobID)
+                        if aJobID <= 0:
+                            error_detail = 'Fax submission was not confirmed: no valid device job ID returned.'
+                            log.error(error_detail)
+                            fax_send_state = FAX_SEND_STATE_ERROR
+                        else:
+                            fax_send_state = FAX_SEND_STATE_ENDJOB
                     
                     elif fax_send_state == FAX_SEND_STATE_ENDJOB: # -------------- EndJob (110, 70, 0)
-                        fax_send_state = FAX_SEND_STATE_SUCCESS                        
+                        outcome, error_detail = self.monitor_fax_job(aJobID)
+                        if outcome == 'completed':
+                            fax_send_state = FAX_SEND_STATE_SUCCESS
+                        elif outcome == 'canceled':
+                            log.error(error_detail)
+                            error_state = STATUS_JOB_CANCEL
+                            fax_send_state = FAX_SEND_STATE_ERROR
+                        else:
+                            log.error(error_detail)
+                            fax_send_state = FAX_SEND_STATE_ERROR
 
                     elif fax_send_state == FAX_SEND_STATE_CANCELJOB: # -------------- CancelJob (110, 80, 0)
                         log.debug("%s State: CancelJob" % ("*"*20))
                         if aJobID > 0:
-                           cups.cancelJob(aJobID)                        
+                            try:
+                                cupsext.cancelFaxOutJob(aJobID, self.printer_name, self.device_uri)
+                            except RuntimeError as error:
+                                error_detail = 'Fax outcome unknown: cancellation failed: %s' % error
+                                log.error(error_detail)
+                                state = STATE_ERROR
                         fax_send_state = FAX_SEND_STATE_CLOSE_SESSION                         
 
                     elif fax_send_state == FAX_SEND_STATE_CLOSE_SESSION: # -------------- Close session (110, 170, 0)

@@ -82,7 +82,8 @@ static int Dot4ExecReverseCmd(mud_channel *pc, int fd, unsigned char *buf)
          }
 
          size = ntohs(pCmd->h.length) - sizeof(DOT4Header);
-         if (size > (HPMUD_BUFFER_SIZE - pc_chan->rcnt))
+         /* HPLIP-2026-009 follow-up: reject underflowed size before it reaches memcpy. */
+         if (size < 0 || size > (HPMUD_BUFFER_SIZE - pc_chan->rcnt))
          {
             BUG("invalid data packet size=%d\n", size);
             return 0;
@@ -190,7 +191,7 @@ int __attribute__ ((visibility ("hidden"))) Dot4ReverseCmd(mud_channel *pc, int 
    }
 
    /* Determine packet size. */
-   if ((pklen = ntohs(pPk->h.length)) > sizeof(buf))
+   if ((pklen = ntohs(pPk->h.length)) > sizeof(buf) || pklen < sizeof(DOT4Header))
    {
       BUG("invalid Dot4ReverseCmd packet size: size=%d\n", pklen);
       stat = 1;
@@ -250,7 +251,7 @@ static int Dot4ReverseReply(mud_channel *pc, int fd, unsigned char *buf, int buf
 
       /* Determine packet size. */
       pklen = ntohs(pPk->h.length);
-      if (pklen <= 0 || pklen > bufsize)
+      if (pklen <= 0 || pklen > bufsize || pklen < (int)sizeof(DOT4Header))
       {
          BUG("invalid Dot4ReverseReply packet size: size=%d, buf=%d\n", pklen, bufsize);
          stat = 1;
@@ -505,7 +506,7 @@ int __attribute__ ((visibility ("hidden"))) Dot4ReverseData(mud_channel *pc, int
       /* Determine data size. */
       size = ntohs(pPk->length) - sizeof(DOT4Header);
 
-      if (size > length)
+      if (size < 0 || size > length)
       {
          BUG("invalid Dot4ReverseData size: size=%d, buf=%d\n", size, length);
          goto bugout;
@@ -548,7 +549,7 @@ int __attribute__ ((visibility ("hidden"))) Dot4ReverseData(mud_channel *pc, int
                goto bugout;
             }
 
-            if (size > (HPMUD_BUFFER_SIZE - pc_chan->rcnt))
+            if (size < 0 || size > (HPMUD_BUFFER_SIZE - pc_chan->rcnt))
             {
                BUG("invalid data packet size=%d\n", size);
                goto bugout;

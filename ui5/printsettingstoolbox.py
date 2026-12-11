@@ -64,6 +64,23 @@ class PinValidator(QValidator):
             return QValidator.Acceptable, input, pos
 
 
+class UserAccessCodeValidator(QValidator):
+    def __init__(self, parent=None):
+        QValidator.__init__(self, parent)
+
+
+    def validate(self, input, pos):
+        text = to_unicode(input)
+        if not text: # allow clearing the field back to empty/default
+            return QValidator.Intermediate, input, pos
+
+        for x in text[pos-1:]:
+            if x not in to_unicode('0123456789'):
+                return QValidator.Invalid, input, pos
+
+        return QValidator.Acceptable, input, pos
+
+
 class UsernameAndJobnameValidator(QValidator):
     def __init__(self, parent=None, name=None):
         QValidator.__init__(self, parent) #, name)
@@ -104,6 +121,21 @@ class OptionComboBox(QComboBox):
 class OptionSpinBox(QSpinBox):
     def __init__(self,  parent, name, group, option, default, job_option=False):
         QSpinBox.__init__(self, parent)
+        self.group = group
+        self.option = option
+        self.default = default
+        self.job_option = job_option
+        self.setObjectName(name)
+
+
+    def setDefaultPushbutton(self, pushbutton):
+        self.pushbutton = pushbutton
+
+
+
+class OptionLineEdit(QLineEdit):
+    def __init__(self, parent, name, group, option, default, job_option=False):
+        QLineEdit.__init__(self, parent)
         self.group = group
         self.option = option
         self.default = default
@@ -564,6 +596,13 @@ class PrintSettingsToolbox(QToolBox):
                                 cur_outputmode = defchoice                                
                         if option_text == "[Pin-4 Digits]":
                            self.addControlRow(o, option_text, cups.UI_SPINNER, 1111, (1000, 9999), 1111)                          
+                        elif o == "HPUserAccessCode":
+                           raw_value = current_options.get(o, '')
+                           if raw_value.lower().startswith('custom.'):
+                               code_str = raw_value.split('.', 1)[1]
+                           else:
+                               code_str = ''
+                           self.addControlRow(o, option_text, "HPUSERACCESSCODE_TEXT", code_str, [], '', read_only)
                         else: 
                            self.addControlRow(o, option_text, ui, value, choice_data, defchoice, read_only)
 
@@ -1074,6 +1113,47 @@ class PrintSettingsToolbox(QToolBox):
                 SpinBox.setEnabled(False)
                 DefaultButton.setEnabled(False)
 
+        elif typ == "HPUSERACCESSCODE_TEXT": # Line edit widget, empty until a code is entered
+
+            HBoxLayout = QHBoxLayout()
+            HBoxLayout.setObjectName("HBoxLayout")
+
+            OptionLabel = QLabel(self.widget)
+            OptionLabel.setObjectName("OptionLabel")
+            HBoxLayout.addWidget(OptionLabel)
+
+            SpacerItem = QSpacerItem(20, 20, QSizePolicy.Expanding, QSizePolicy.Minimum)
+            HBoxLayout.addItem(SpacerItem)
+
+            LineEdit = OptionLineEdit(self.widget, "LineEdit", self.group, option, default, job_option)
+            LineEdit.setValidator(UserAccessCodeValidator(LineEdit))
+            LineEdit.setMaxLength(8)
+            LineEdit.setPlaceholderText(self.__tr("None (4-8 digits)"))
+            LineEdit.setText(value or '')
+            HBoxLayout.addWidget(LineEdit)
+
+            DefaultButton = DefaultPushButton(self.widget, "DefaultButton", self.group, option,
+                choices, default, LineEdit, typ, job_option)
+
+            LineEdit.setDefaultPushbutton(DefaultButton)
+            HBoxLayout.addWidget(DefaultButton)
+
+            self.gridlayout.addLayout(HBoxLayout, self.row, 0, 1, 1)
+
+            OptionLabel.setText(text)
+            DefaultButton.setText("Default")
+
+            DefaultButton.setEnabled(bool(value))
+
+            LineEdit.textChanged.connect(self.UserAccessCodeLineEdit_textChanged)
+            DefaultButton.clicked.connect(self.DefaultButton_clicked)
+
+            if read_only:
+                LineEdit.setEnabled(False)
+                DefaultButton.setEnabled(False)
+
+            control = LineEdit
+
         elif typ == cups.UI_BANNER_JOB_SHEETS:  # Job sheets widget
             HBoxLayout = QHBoxLayout()
             HBoxLayout.setObjectName("HBoxLayout")
@@ -1572,6 +1652,20 @@ class PrintSettingsToolbox(QToolBox):
                 self.job_options[sender.option] = sender.default
 
 
+    def UserAccessCodeLineEdit_textChanged(self, text):
+        sender = self.sender()
+        text = to_unicode(text)
+        if not sender.job_option:
+            if not text:
+                self.removePrinterOption(sender.option)
+                sender.pushbutton.setEnabled(False)
+            else:
+                sender.pushbutton.setEnabled(True)
+                self._queuePrinterOptionUpdate(sender.option, "Custom.%s" % text)
+        else:
+            self.job_options[sender.option] = text
+
+
     def BoolRadioButtons_clicked(self, b): # cups.PPD_UI_BOOLEAN
         sender = self.sender()
         b = int(b)
@@ -1653,6 +1747,13 @@ class PrintSettingsToolbox(QToolBox):
 
         elif sender.typ == cups.UI_SPINNER: # [ x /\|\/]
             sender.control.setValue(sender.default)
+            if not sender.job_option:
+                self.removePrinterOption(sender.option)
+
+            sender.control.setFocus(Qt.OtherFocusReason)
+
+        elif sender.typ == "HPUSERACCESSCODE_TEXT": # empty text box
+            sender.control.setText('')
             if not sender.job_option:
                 self.removePrinterOption(sender.option)
 

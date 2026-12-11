@@ -16,6 +16,7 @@
 # include <string.h>
 # include <fcntl.h>
 # include <math.h>
+# include <unistd.h>
 # include "sane.h"
 # include "saneopts.h"
 # include "hpmud.h"
@@ -1065,7 +1066,7 @@ bugout:
 int get_size(struct ledm_session* ps)
 {
   struct bb_ledm_session *pbb = ps->bb_session;
-  char buffer[7];
+  char buffer[9] = {0,};
   int i=0, tmo=50, len;
 
   if(ps->currentResolution >= 1200) tmo *= 5;
@@ -1097,6 +1098,12 @@ int bb_get_image_data(struct ledm_session* ps, int maxLength)
       http_read_size(pbb->http_handle, buf_size, 2, tmo, &len);
       http_read_size(pbb->http_handle, buf_size, -1, tmo, &len);
       return 0; 
+    }
+    /* reject chunk sizes that would overflow the fixed-size ps->buf (CWE-122) */
+    if (size < 0 || (size_t)size > sizeof(ps->buf))
+    {
+      _DBG("bb_get_image_data: rejecting invalid chunk size=%d (max=%zu)\n", size, sizeof(ps->buf));
+      return 1;
     }
     http_read_size(pbb->http_handle, ps->buf, size, tmo, &len);
     ps->cnt += len;

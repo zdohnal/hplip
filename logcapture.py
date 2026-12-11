@@ -30,6 +30,8 @@ import sys
 import getopt
 import glob
 import datetime
+import re
+import shlex
 
 from base.g import *
 from base import utils,tui,module, os_utils
@@ -233,6 +235,11 @@ if not USER_NAME:
         log.error("Failed to get the user name. Try again by passing '--user' option")
         sys.exit(1)
 
+# Matches Ubuntu/Debian adduser's NAME_REGEX/SYS_NAME_REGEX (incl. trailing '$' for Samba machine accounts).
+if not re.match(r'^[A-Za-z_][A-Za-z0-9_-]*\$?$', USER_NAME):
+    log.error("USER_NAME '%s' contains unsafe characters; aborting"%USER_NAME)
+    sys.exit(1)
+
 if not os.path.exists(TMP_DIR):
     TMP_DIR = "/tmp"
 
@@ -327,7 +334,16 @@ else:
         log.error("Failed to capture messages from journal")
 
 for u in USERS:
-    sts = os.system('cp -f %s/*.log  %s/%s 2>/devnull '%(USERS[u],LOG_FILES,u))
+    sts = os.system('cp -f %s/*.log  %s/%s 2>/dev/null '%(shlex.quote(USERS[u]),shlex.quote(LOG_FILES),shlex.quote(u)))
+    if PRINT_DATA != False:
+        sts = os.system('cp -f %s/*.out  %s/%s 2>/dev/null '%(shlex.quote(USERS[u]),shlex.quote(LOG_FILES_PRINT),shlex.quote(u)))
+        sts = os.system('cp -f %s/hp_*  %s 2>/dev/null '%(shlex.quote(USERS[u]),shlex.quote(LOG_FILES_PRINT)))
+
+# copying the out, bmp etc files from CUPS TMP DIR folder
+if PRINT_DATA != False:
+    sts = os.system('cp -f %s/hp_%s_*  %s 2>/dev/null '%(shlex.quote(TMP_DIR), shlex.quote(USER_NAME), shlex.quote(LOG_FILES_PRINT)))
+    sts = os.system('cp -f %s/hpcups_%s_*  %s 2>/dev/null '%(shlex.quote(TMP_DIR), shlex.quote(USER_NAME), shlex.quote(LOG_FILES_PRINT)))
+
 
 sts,out = utils.run('mv -f ./hp-check.log %s'%LOG_FILES)
 if sts != 0:

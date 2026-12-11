@@ -294,6 +294,9 @@ class CoreInstall(object):
             'package_available': TYPE_BOOL,
             'package_arch': TYPE_LIST,
             'open_mdns_port': TYPE_LIST,  # command to use to open mdns multicast port 5353
+            'close_mdns_port': TYPE_LIST,  # command to use to close mdns multicast port 5353 on uninstall
+            'open_slp_port': TYPE_LIST,  # command to use to open slp multicast port 427
+            'close_slp_port': TYPE_LIST,  # command to use to close slp multicast port 427 on uninstall
             'libdir_path': TYPE_STRING,
             'hp_libs_remove_cmd': TYPE_STRING,
         }
@@ -2092,6 +2095,16 @@ class CoreInstall(object):
             if User_exit:
                 sys.exit(0)
             self.remove_hplip(callback)
+
+        # reverting firewall changes made for mDNS/SLP discovery at install time
+        try:
+            services.run_close_mdns_port(self, self.passwordObj)
+        except Exception as e:
+            log.warn("Failed to revert mDNS firewall rule: %s" % e)
+        try:
+            services.run_close_slp_port(self, self.passwordObj)
+        except Exception as e:
+            log.warn("Failed to revert SLP firewall rule: %s" % e)
 
         # removing .hplip directory
         cmd = 'find /home -name .hplip'

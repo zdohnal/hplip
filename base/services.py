@@ -83,22 +83,80 @@ def restart(passwordObj):
 
 
 def run_open_mdns_port(core, passwordObj, callback=None):
-    open_mdns_port_cmd = core.get_distro_ver_data('open_mdns_port')
-    log.debug(open_mdns_port_cmd)
-    if open_mdns_port_cmd and passwordObj:
+    _run_open_port_cmd(core, passwordObj, 'open_mdns_port', "Open mDNS/Bonjour", callback)
+
+
+def run_open_slp_port(core, passwordObj, callback=None):
+    _run_open_port_cmd(core, passwordObj, 'open_slp_port', "Open SLP", callback)
+
+
+def _run_open_port_cmd(core, passwordObj, config_key, label, callback):
+    port_cmd = core.get_distro_ver_data(config_key)
+    log.debug(port_cmd)
+    if port_cmd and passwordObj:
         x = 1
-        for cmd in open_mdns_port_cmd:
+        for cmd in port_cmd:
             cmd = passwordObj.getAuthCmd() % cmd
-            status, output = utils.run(cmd, passwordObj, "Need authentication to open mdns port [%s]"%cmd)
+            status, output = utils.run(cmd, passwordObj, "Need authentication to run [%s]" % cmd)
 
             if status != 0:
                 log.warn("An error occurred running '%s'" % cmd)
                 log.warn(output)
 
+            _record_mdns_port_ownership(output)
+
             if callback is not None:
-                callback(cmd, "Open mDNS/Bonjour step %d" % x)
+                callback(cmd, "%s step %d" % (label, x))
 
             x += 1
+
+
+def _record_mdns_port_ownership(output):
+    # Persist (in /var/lib/hp/hplip.state) whether HPLIP itself opened this
+    # mDNS/SLP firewall rule, or it already existed for some other reason,
+    # so uninstall only reverts rules HPLIP actually added. mDNS (5353) and
+    # SLP (427) are independent settings, each tracked under its own key.
+    for line in (output or '').splitlines():
+        m = re.match(r'^(ADDED|PREEXISTING):(\d+)\s*$', line.strip())
+        if m:
+            state, port = m.group(1), m.group(2)
+            sys_state.set('mdns_firewall', 'port_%s' % port, '1' if state == 'ADDED' else '0')
+            log.debug("mDNS/SLP port %s: %s" % (port, state.lower()))
+
+
+def run_close_mdns_port(core, passwordObj, callback=None):
+    _run_close_port_cmd(core, passwordObj, 'close_mdns_port', '5353', "Close mDNS/Bonjour", callback)
+
+
+def run_close_slp_port(core, passwordObj, callback=None):
+    _run_close_port_cmd(core, passwordObj, 'close_slp_port', '427', "Close SLP", callback)
+
+
+def _run_close_port_cmd(core, passwordObj, config_key, port, label, callback):
+    port_cmd = core.get_distro_ver_data(config_key)
+    log.debug(port_cmd)
+    if not (port_cmd and passwordObj):
+        return
+
+    if sys_state.get('mdns_firewall', 'port_%s' % port) != '1':
+        log.debug("Port %s firewall rule was not added by HPLIP; leaving as-is" % port)
+        return
+
+    x = 1
+    for cmd in port_cmd:
+        cmd = passwordObj.getAuthCmd() % cmd
+        status, output = utils.run(cmd, passwordObj, "Need authentication to run [%s]" % cmd)
+
+        if status != 0:
+            log.warn("An error occurred running '%s'" % cmd)
+            log.warn(output)
+
+        if callback is not None:
+            callback(cmd, "%s step %d" % (label, x))
+
+        x += 1
+
+    sys_state.set('mdns_firewall', 'port_%s' % port, '0')
 
 
 def run_hp_tools(cmd):

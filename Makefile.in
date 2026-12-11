@@ -125,7 +125,7 @@ DIST_COMMON = $(am__configure_deps) \
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@	prnt/hpcups/libImageProcessor-x86_64.so \
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@	prnt/hpcups/libImageProcessor-x86_32.so \
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@	prnt/ipp-usb/HPLIP.conf
-@FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@am__append_18 = dat2drv.py install.py  hplip-install init-suse-firewall init-iptables-firewall class_rpm_build.sh hplipclassdriver.spec createPPD.sh Makefile_dat2drv hpijs-drv
+@FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@am__append_18 = dat2drv.py install.py  hplip-install init-suse-firewall init-iptables-firewall init-ufw-firewall close-ufw-firewall class_rpm_build.sh hplipclassdriver.spec createPPD.sh Makefile_dat2drv hpijs-drv
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@@HPLIP_CLASS_DRIVER_FALSE@am__append_19 = scan/sane/hpaio.desc \
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@@HPLIP_CLASS_DRIVER_FALSE@	installer/text_install.py \
 @FULL_BUILD_TRUE@@HPLIP_BUILD_TRUE@@HPLIP_CLASS_DRIVER_FALSE@	data/localization/hplip_de.ts \
@@ -169,7 +169,10 @@ dat2drv_PROGRAMS = dat2drv$(EXEEXT)
 locatedriver_PROGRAMS = locatedriver$(EXEEXT)
 subdir = .
 ACLOCAL_M4 = $(top_srcdir)/aclocal.m4
-am__aclocal_m4_deps = $(top_srcdir)/configure.in
+am__aclocal_m4_deps = $(top_srcdir)/m4/libtool.m4 \
+	$(top_srcdir)/m4/ltoptions.m4 $(top_srcdir)/m4/ltsugar.m4 \
+	$(top_srcdir)/m4/ltversion.m4 $(top_srcdir)/m4/lt~obsolete.m4 \
+	$(top_srcdir)/configure.in
 am__configure_deps = $(am__aclocal_m4_deps) $(CONFIGURE_DEPENDENCIES) \
 	$(ACLOCAL_M4)
 am__CONFIG_DISTCLEAN_FILES = config.status config.cache config.log \
@@ -667,8 +670,9 @@ am__dist_fin_SCRIPTS_DIST = prnt/filters/hpps
 am__dist_hpfax_SCRIPTS_DIST = fax/backend/hpfax.py
 am__dist_hplip_SCRIPTS_DIST = hpssd.py __init__.py hpdio.py
 am__dist_noinst_SCRIPTS_DIST = dat2drv.py install.py hplip-install \
-	init-suse-firewall init-iptables-firewall class_rpm_build.sh \
-	hplipclassdriver.spec createPPD.sh Makefile_dat2drv hpijs-drv
+	init-suse-firewall init-iptables-firewall init-ufw-firewall \
+	close-ufw-firewall class_rpm_build.sh hplipclassdriver.spec \
+	createPPD.sh Makefile_dat2drv hpijs-drv
 am__dist_rip_SCRIPTS_DIST = prnt/hpijs/foomatic-rip-hplip
 SCRIPTS = $(dist_cmd_SCRIPTS) $(dist_fin_SCRIPTS) \
 	$(dist_hpfax_SCRIPTS) $(dist_hplip_SCRIPTS) \
@@ -834,6 +838,7 @@ am__dist_ppd_DATA_DIST = prnt/ps/hp-laserjet_flow_e73140-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_m750-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_m153-m154-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_cp1515n-ps.ppd.gz \
+	prnt/ps/hp-color_laserjet_x451-ps.ppd.gz \
 	prnt/ps/hp-laserjet_p3005-ps.ppd.gz \
 	prnt/ps/hp-laserjet_pro_m706-ps.ppd.gz \
 	prnt/ps/hp-designjet_t2300_postscript-ps.ppd.gz \
@@ -960,6 +965,7 @@ am__dist_ppd_DATA_DIST = prnt/ps/hp-laserjet_flow_e73140-ps.ppd.gz \
 	prnt/ps/hp-laserjet_m9059_mfp-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_5700-ps.ppd.gz \
 	prnt/ps/hp-laserjet_2430-ps.ppd.gz \
+	prnt/ps/hp-color_laserjet_mfp_4801-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_2550_series-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_mfp_m278-m281-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_cp2025x-ps.ppd.gz \
@@ -1109,6 +1115,7 @@ am__dist_ppd_DATA_DIST = prnt/ps/hp-laserjet_flow_e73140-ps.ppd.gz \
 	prnt/ps/hp-laserjet_1300-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_flow_e78625-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_mfp_x67755-ps.ppd.gz \
+	prnt/ps/hp-color_laserjet_mfp_x476-ps.ppd.gz \
 	prnt/ps/hp-laserjet_mfp_e72425-ps.ppd.gz \
 	prnt/ps/hp-laserjet_5000-ps.ppd.gz \
 	prnt/ps/hp-laserjet_1320-ps.ppd.gz \
@@ -1251,6 +1258,7 @@ am__dist_ppd_DATA_DIST = prnt/ps/hp-laserjet_flow_e73140-ps.ppd.gz \
 	prnt/ps/hp-pagewide_xl_3920_ps_mfp-ps.ppd.gz \
 	prnt/ps/hp-business_inkjet_2800-ps.ppd.gz \
 	prnt/ps/hp-laserjet_mfp_e731-ps.ppd.gz \
+	prnt/ps/hp-color_laserjet_4701-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_4600_series-ps.ppd.gz \
 	prnt/ps/hp-color_laserjet_6701-ps.ppd.gz \
 	prnt/ps/hp-laserjet_cm1410_series-ps.ppd.gz \
@@ -2413,13 +2421,17 @@ AUTOMAKE = @AUTOMAKE@
 AWK = @AWK@
 CC = @CC@
 CCDEPMODE = @CCDEPMODE@
-CFLAGS = @CFLAGS@ -DCONFDIR=\"$(hplip_confdir)\"
+
+# Hardening flags probed in configure.in (CWE-693). Appended to the user-level
+# variables so they also reach targets that define their own per-target flags.
+CFLAGS = @CFLAGS@ -DCONFDIR=\"$(hplip_confdir)\" $(SECURITY_CFLAGS)
 CPP = @CPP@
 CPPFLAGS = @CPPFLAGS@
 CXX = @CXX@
 CXXCPP = @CXXCPP@
 CXXDEPMODE = @CXXDEPMODE@
-CXXFLAGS = @CXXFLAGS@ -DCONFDIR=\"$(hplip_confdir)\"
+CXXFLAGS = @CXXFLAGS@ -DCONFDIR=\"$(hplip_confdir)\" \
+	$(SECURITY_CFLAGS)
 CYGPATH_W = @CYGPATH_W@
 DBUS_CFLAGS = @DBUS_CFLAGS@
 DBUS_LIBS = @DBUS_LIBS@
@@ -2441,7 +2453,7 @@ INSTALL_PROGRAM = @INSTALL_PROGRAM@
 INSTALL_SCRIPT = @INSTALL_SCRIPT@
 INSTALL_STRIP_PROGRAM = @INSTALL_STRIP_PROGRAM@
 LD = @LD@
-LDFLAGS = @LDFLAGS@
+LDFLAGS = @LDFLAGS@ $(SECURITY_LDFLAGS)
 LIBOBJS = @LIBOBJS@
 LIBS = @LIBS@
 LIBTOOL = @LIBTOOL@
@@ -3469,6 +3481,7 @@ foomatic_ps_printers = \
     prnt/ps/hp-color_laserjet_m750-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_m153-m154-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_cp1515n-ps.ppd.gz \
+    prnt/ps/hp-color_laserjet_x451-ps.ppd.gz \
     prnt/ps/hp-laserjet_p3005-ps.ppd.gz \
     prnt/ps/hp-laserjet_pro_m706-ps.ppd.gz \
     prnt/ps/hp-designjet_t2300_postscript-ps.ppd.gz \
@@ -3595,6 +3608,7 @@ foomatic_ps_printers = \
     prnt/ps/hp-laserjet_m9059_mfp-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_5700-ps.ppd.gz \
     prnt/ps/hp-laserjet_2430-ps.ppd.gz \
+    prnt/ps/hp-color_laserjet_mfp_4801-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_2550_series-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_mfp_m278-m281-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_cp2025x-ps.ppd.gz \
@@ -3744,6 +3758,7 @@ foomatic_ps_printers = \
     prnt/ps/hp-laserjet_1300-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_flow_e78625-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_mfp_x67755-ps.ppd.gz \
+    prnt/ps/hp-color_laserjet_mfp_x476-ps.ppd.gz \
     prnt/ps/hp-laserjet_mfp_e72425-ps.ppd.gz \
     prnt/ps/hp-laserjet_5000-ps.ppd.gz \
     prnt/ps/hp-laserjet_1320-ps.ppd.gz \
@@ -3886,6 +3901,7 @@ foomatic_ps_printers = \
     prnt/ps/hp-pagewide_xl_3920_ps_mfp-ps.ppd.gz \
     prnt/ps/hp-business_inkjet_2800-ps.ppd.gz \
     prnt/ps/hp-laserjet_mfp_e731-ps.ppd.gz \
+    prnt/ps/hp-color_laserjet_4701-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_4600_series-ps.ppd.gz \
     prnt/ps/hp-color_laserjet_6701-ps.ppd.gz \
     prnt/ps/hp-laserjet_cm1410_series-ps.ppd.gz \
@@ -10457,6 +10473,8 @@ dist-hook:
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/Makefile_dat2drv
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/init-suse-firewall
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/init-iptables-firewall
+@HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/init-ufw-firewall
+@HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/close-ufw-firewall
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/hplip-install
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/hplip.list.in
 @HPLIP_CLASS_DRIVER_TRUE@	rm -rf $(distdir)/hplip.conf.in

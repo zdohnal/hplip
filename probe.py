@@ -206,8 +206,8 @@ try:
             log.warn("No devices found on the '%s' bus. If this isn't the result you are expecting," % b)
 
             if b == 'net':
-                log.warn("check your network connections and make sure your internet")
-                log.warn("firewall software is disabled.")
+                log.warn("check your network connections, and make sure your firewall allows")
+                log.warn("mDNS (UDP 5353) and SLP (UDP 427) rather than disabling it entirely.")
             else:
                 log.warn("check to make sure your devices are properly connected and powered on.")
 

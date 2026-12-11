@@ -37,16 +37,19 @@ from base.sixext import PY3, to_bytes_utf8, to_unicode, to_string_latin, to_stri
 from .sixext.moves import http_client
 import json, ast
 import sys
+import base64
 import time
 
 MAX_RETRIES = 5
 token = ''
+auth_scheme = ''
 adaptorId = ''
 hostname=''
 
 CDM_AUTH_REQ_OAUTH2 = "/cdm/oauth2/v1/token"
 CDM_AUTH_REQ_REMOTE = "/cdm/remoteAuthentication/v1/tokens"
 CDM_AUTH_REQ_REMOTE_CONFIG = "/cdm/remoteAuthentication/v1/config"
+CDM_AUTH_REQ_REMOTE_CAPS = "/cdm/remoteAuthentication/v1/capabilities"
 CDM_AUTH_REQ_PUSHBUTTONS = "/cdm/remoteAuthentication/v1/pushbuttons"
 CDM_ADP_CONF = "/cdm/ioConfig/v2/adapterConfigs"
 CDM_WIFI_SCAN = "/cdm/ioConfig/v2/wifiScan"
@@ -64,6 +67,51 @@ HTTP_UNAUTHORIZED = 401
 HTTP_BAD_REQUEST = 400
 HTTP_INVALID_GRANT = 409
 
+AUTH_SCHEME_BEARER = "Bearer"
+AUTH_SCHEME_BASIC = "Basic"
+# remoteAuthentication tokens act as the admin password and are sent via HTTP Basic auth with this fixed username
+REMOTE_AUTH_BASIC_USER = "admin"
+
+def _set_token(value, scheme):
+    global token, auth_scheme
+    token = value
+    auth_scheme = scheme
+
+def _clear_token():
+    _set_token('', '')
+
+def _auth_header():
+    if not token:
+        return ''
+    if auth_scheme == AUTH_SCHEME_BASIC:
+        creds = base64.b64encode(("%s:%s" % (REMOTE_AUTH_BASIC_USER, token)).encode('utf-8')).decode('ascii')
+        return "Authorization: Basic %s\r\n" % creds
+    return "Authorization: Bearer %s\r\n" % token
+
+def getOAuth2Supported(dev):
+    """Returns True/False per remoteAuthentication capabilities 'oauth2Supported', or None if unknown."""
+    try:
+        data, respcode = http_get_req(dev, CDM_AUTH_REQ_REMOTE_CAPS)
+    except Exception as e:
+        log.debug("CDM_AUTH_REQ_REMOTE_CAPS request failed: %s" % e)
+        return None
+    if respcode != HTTP_OK:
+        log.debug("CDM_AUTH_REQ_REMOTE_CAPS Failed With Response Code %s" % respcode)
+        return None
+    try:
+        caps = json.loads(data.strip())
+    except Exception as e:
+        log.debug("Unable to parse CDM_AUTH_REQ_REMOTE_CAPS response: %s" % e)
+        return None
+    log.debug("CDM CDM_AUTH_REQ_REMOTE_CAPS: %s" % caps)
+    value = caps.get('oauth2Supported')
+    # Some firmware reports this as a JSON boolean instead of the "true"/"false" string enum
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == 'true'
+    return None
+
 def flushThePort(dev):
     response = io.BytesIO()
     timeout = 1
@@ -76,7 +124,7 @@ def flushThePort(dev):
         dev.closeLEDM()
 def getCDMToken_pushbutton(dev):
     flushThePort(dev)
-    global token
+    _clear_token()
     #check if pushbutton is enabled
     data = {}
     data, respcode = http_get_req(dev, CDM_AUTH_REQ_REMOTE_CONFIG)
@@ -118,34 +166,58 @@ def getCDMToken_pushbutton(dev):
             data['code'] = pushbuttonSessionId
             data = json.dumps(data)
             data, respcode = http_post_req(dev, CDM_AUTH_REQ_REMOTE, data)
-            if not(respcode == HTTP_OK,HTTP_CREATED ):
+            if respcode not in (HTTP_OK, HTTP_CREATED):
                 log.debug("CDM_AUTH_REQ_REMOTE Request Failed With Response Code %d" % respcode)
                 return False
             else:
                 data = json.loads(data.strip())
                 data = ast.literal_eval(json.dumps(data))
-                token = data['token']
+                _set_token(data['token'], AUTH_SCHEME_BASIC)
                 return True
     else:
         log.debug("Pushbutton is disabled. trying with pin authentication")
         return False
         
 
+def _getRemoteAuthPinToken(dev, password):
+    data, respcode = http_get_req(dev, CDM_AUTH_REQ_REMOTE_CONFIG)
+    if respcode not in [HTTP_ACCEPTED,HTTP_NOCONTENT,HTTP_OK]:
+        log.debug("CDM  CDM_AUTH_REQ_REMOTE_CONFIG Failed With Response Code %d" % respcode)
+        return False
+    data = json.loads(data.strip())
+    data = ast.literal_eval(json.dumps(data))
+    log.debug("CDM CDM_AUTH_REQ_REMOTE_CONFIG:  %s" %data)
+    if data.get("pinLabelEnabled") != 'true':
+        log.error("Pushbutton and Pin Label are disabled. Please enable Pushbutton or PIN authentication ")
+        return False
+    log.debug("Pin Label is Enabled")
+    data = {}
+    data["version"]="1.0.0"
+    data['grantType'] = "pin"
+    data['code'] = password
+    data = json.dumps(data)
+    data, respcode = http_post_req(dev, CDM_AUTH_REQ_REMOTE, data)
+    if respcode not in (HTTP_OK,HTTP_CREATED):
+        log.debug("CDM_AUTH_REQ_REMOTE Request Failed With Response Code %d" % respcode)
+        if respcode == HTTP_INVALID_GRANT:
+            log.error ("Invalid printer pin please try again with correct printer pin ")
+        return False
+    data = json.loads(data.strip())
+    data = ast.literal_eval(json.dumps(data))
+    _set_token(data['token'], AUTH_SCHEME_BASIC)
+    log.debug("Authenticated via CDM_AUTH_REQ_REMOTE, using Basic authorization")
+    return True
+
 def getCDMToken(dev, uname, password):
     flushThePort(dev)
-    '''
-    #use this block to see CDM remoteAuthentication capabilities
-    data = {}
-    data, respcode = http_get_req(dev, "/cdm/remoteAuthentication/v1/capabilities")
-    if respcode not in [HTTP_ACCEPTED,HTTP_NOCONTENT,HTTP_OK]:
-        log.debug("CDM  /cdm/remoteAuthentication/v1/capabilities Failed With Response Code %d" % respcode)
-    else:
-        data = json.loads(data.strip())
-        data = ast.literal_eval(json.dumps(data))
-        log.debug("CDM /cdm/remoteAuthentication/v1/capabilities: /n%s" %data)
-    '''
-    global token
-    # send the request using CDM_AUTH_REQ_OAUTH2 endpoint to get the token
+    _clear_token()
+
+    oauth2Supported = getOAuth2Supported(dev)
+    if oauth2Supported is False:
+        log.debug("oauth2Supported is false, using CDM_AUTH_REQ_REMOTE")
+        return _getRemoteAuthPinToken(dev, password)
+
+    # oauth2Supported is true or unknown: try CDM_AUTH_REQ_OAUTH2 first
     data = {}
     data['grant_type'] = "password"
     data['username'] = uname
@@ -153,93 +225,61 @@ def getCDMToken(dev, uname, password):
     data = json.dumps(data)
     auth = 'token'
     data, respcode = http_post_req(dev, CDM_AUTH_REQ_OAUTH2, data, auth)
-    if not(respcode == HTTP_OK):
-        log.debug("CDM_AUTH_REQ_OAUTH2 Request Failed With Response Code %d" % respcode)
-        if respcode == HTTP_BAD_REQUEST:
-            data = json.loads(data.strip())
-            data = ast.literal_eval(json.dumps(data))
-            data["error"] = "invalid_grant"
-            log.error ("Invalid printer pin please try again with correct printer pin ")
-            return False
-        else:
-            # check CDM_AUTH_REQ_REMOTE_CONFIG endpoint if pin label is enabled
-            log.debug("retrying with CDM_AUTH_REQ_REMOTE %d" % respcode)
-            data = {}
-            data, respcode = http_get_req(dev, CDM_AUTH_REQ_REMOTE_CONFIG)
-            if respcode not in [HTTP_ACCEPTED,HTTP_NOCONTENT,HTTP_OK]:
-                log.debug("CDM  CDM_AUTH_REQ_REMOTE_CONFIG Failed With Response Code %d" % respcode)
-            else:
-                # send the request using CDM_AUTH_REQ_REMOTE_CONFIG endpoint to get the token
-                data = json.loads(data.strip())
-                data = ast.literal_eval(json.dumps(data))
-                log.debug("CDM CDM_AUTH_REQ_REMOTE_CONFIG:  %s" %data)
-                if data["pinLabelEnabled"] == 'true':
-                    log.debug("Pin Label is Enabled")
-                    data = {}
-                    data["version"]="1.0.0"
-                    data['grantType'] = "pin"
-                    data['code'] = password
-                    data = json.dumps(data)
-                    data, respcode = http_post_req(dev, CDM_AUTH_REQ_REMOTE, data)
-                    if respcode not in (HTTP_OK,HTTP_CREATED):
-                        log.debug("CDM_AUTH_REQ_REMOTE Request Failed With Response Code %d" % respcode)
-                        if respcode == HTTP_INVALID_GRANT:
-                            log.error ("Invalid printer pin please try again with correct printer pin ")
-                        return False
-                    else:
-                        data = json.loads(data.strip())
-                        data = ast.literal_eval(json.dumps(data))
-                        token = data['token']
-                        return True
-                else:
-                    log.error("Pushbutton and Pin Label are disabled. Please enable Pushbutton or PIN authentication ")
-    else:
+    if respcode == HTTP_OK:
         data = json.loads(data.strip())
         data = ast.literal_eval(json.dumps(data))
-        token = data['access_token']
+        token_type = str(data.get('token_type', AUTH_SCHEME_BEARER)).strip().lower()
+        scheme = AUTH_SCHEME_BASIC if token_type == 'basic' else AUTH_SCHEME_BEARER
+        _set_token(data['access_token'], scheme)
+        log.debug("Authenticated via CDM_AUTH_REQ_OAUTH2, using %s authorization" % scheme)
         return True
 
+    log.debug("CDM_AUTH_REQ_OAUTH2 Request Failed With Response Code %d" % respcode)
+    if respcode == HTTP_BAD_REQUEST:
+        log.error ("Invalid printer pin please try again with correct printer pin ")
+        return False
+    log.debug("retrying with CDM_AUTH_REQ_REMOTE %d" % respcode)
+    return _getRemoteAuthPinToken(dev, password)
+
+def _read_slow_response(dev, readtimeout, max_reads):
+    """Read an HTTP response that the device may only send after a long operation (e.g. a WiFi scan).
+    Each attempt re-reads the channel; returns (data, respcode), or ("", HTTP_ERROR) if nothing arrives."""
+    reply = xStringIO()
+    for attempt in range(1, max_reads + 1):
+        dev.readLEDMData(dev.readEWS_LEDM, reply, readtimeout)
+        if reply.getvalue():
+            break
+        log.debug("No response yet after %d s, waiting ... (attempt %d/%d)" % (readtimeout * attempt, attempt, max_reads))
+    if not reply.getvalue():
+        log.debug("No response received within %d s" % (readtimeout * max_reads))
+        return "", HTTP_ERROR
+    reply.seek(0)
+    response = http_client.HTTPResponse(reply)
+    try:
+        response.begin()
+    except Exception as e:
+        log.debug("Unable to parse response: %s, raw: %r" % (e, reply.getvalue()[:200]))
+        return "", HTTP_ERROR
+    return response.read(), response.getcode()
+
 def http_put_req(dev, URI, data):
-    global token
     data_json = json.dumps(data)
 
     dev.openEWS_LEDM()
-    if token:
-        dev.writeEWS_LEDM("""PUT %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\nAuthorization: Bearer %s\r\n\r\n"""%(URI,len(data_json), token))
-    else:
-        dev.writeEWS_LEDM("""PUT %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n\r\n"""%(URI,len(data_json)))
+    dev.writeEWS_LEDM("""PUT %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n%s\r\n"""%(URI,len(data_json), _auth_header()))
     dev.writeEWS_LEDM(data_json)
-    reply = xStringIO()
     try:
-        dev.readLEDMData(dev.readEWS_LEDM,reply)
-        reply.seek(0)  
-        response = http_client.HTTPResponse(reply)
-        result = 10
-        while result:
-            try:
-                response.begin()
-                result = 0
-            except:
-                log.debug("Unable to begin response, retrying ...")
-                time.sleep(5)
-                result -= 1
-                pass
-        respcode = response.getcode()
-        data = response.read()
-        return data,respcode
+        return _read_slow_response(dev, 6, 10)
     except Error:
         dev.closeEWS_LEDM()
         log.debug("Unable to read EWS_LEDM Channel")
+        return "", HTTP_ERROR
         
         
 #Post Request
 def http_post_req(dev, URI, data_json ,auth = None):
-    global token
     dev.openEWS_LEDM()
-    if token:        
-        dev.writeEWS_LEDM("""POST %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\nAuthorization: Bearer %s\r\n\r\n"""%(URI,len(data_json), token))
-    else:
-        dev.writeEWS_LEDM("""POST %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n\r\n"""%(URI,len(data_json)))
+    dev.writeEWS_LEDM("""POST %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n%s\r\n"""%(URI,len(data_json), _auth_header()))
 
     dev.writeEWS_LEDM(data_json)
     reply = xStringIO()
@@ -259,46 +299,24 @@ def http_post_req(dev, URI, data_json ,auth = None):
 #Patch Request
 def http_patch_req(dev, URI, data):
     readtimeout = 15
-    global token
+    # Some devices (e.g. Smart Tank 490) hold the PATCH wifiScan reply until the scan finishes
+    max_reads = 8
     data_json = json.dumps(data)
 
     dev.openEWS_LEDM()
-    if token:
-        dev.writeEWS_LEDM("""PATCH %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\nAuthorization: Bearer %s\r\n\r\n"""%(URI,len(data_json), token))
-    else:
-        dev.writeEWS_LEDM("""PATCH %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n\r\n"""%(URI,len(data_json)))
+    dev.writeEWS_LEDM("""PATCH %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n%s\r\n"""%(URI,len(data_json), _auth_header()))
     dev.writeEWS_LEDM(data_json)
-    reply = xStringIO()
     try:
-        dev.readLEDMData(dev.readEWS_LEDM,reply,readtimeout)
-        reply.seek(0)  
-        response = http_client.HTTPResponse(reply)
-        result = 10
-        while result:
-            try:
-                response.begin()
-                result = 0
-            except:
-                log.debug("Unable to begin response, retrying ...")
-                time.sleep(5)
-                result -= 1
-                pass
-        respcode = response.getcode()
-        data = response.read()
-        return data,respcode
+        return _read_slow_response(dev, readtimeout, max_reads)
     except Error:
         dev.closeEWS_LEDM()
         log.debug("Unable to read EWS_LEDM Channel")
+        return "", HTTP_ERROR
 
 #Get Request
 def http_get_req(dev, URI):
-    global token
-    #headers = "{'Authorization': 'Bearer %s'}"%(token)
     dev.openEWS_LEDM()
-    if token:
-        dev.writeEWS_LEDM("""GET %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\nAuthorization: Bearer %s\r\n\r\n"""%(URI,len(URI),token))
-    else:
-        dev.writeEWS_LEDM("""GET %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n\r\n"""%(URI,len(URI)))
+    dev.writeEWS_LEDM("""GET %s HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: hplip\r\nAccept: */*\r\nCache-Control: no-cache\r\nHost:localhost\r\nConnection: keep-alive\r\nContent-Length: %s\r\n%s\r\n"""%(URI,len(URI), _auth_header()))
 
     reply = xStringIO()
     try:
@@ -377,8 +395,8 @@ def setAdaptorPower(dev, adaptor_list):
     d = {'enabled' : 'true'}
     data,respcode = http_patch_req(dev, adaptor_id, d)
     if respcode not in [HTTP_ACCEPTED,HTTP_NOCONTENT,HTTP_OK]:
-        log.debug("Request Failed With Response Code %d" % respcode)
-        return
+        log.debug("Request Failed With Response Code %s" % respcode)
+        return -1, adaptorName, state, presense
     return adaptor_id, adaptorName, state, presense
 
 def performScan(dev, adaptor_id):

@@ -788,7 +788,12 @@ PyObject *getPPDList(PyObject *self, PyObject *args)
 
             if (ppdname)
             {
-                PyDict_SetItemString(result, ppdname, dict);
+                PyObject *key = PyObj_from_UTF8(ppdname);  // raw ppd-name may contain non-UTF-8 bytes; strict PyDict_SetItemString would leave an error set
+                if (key)
+                {
+                    PyDict_SetItem(result, key, dict);
+                    Py_DECREF(key);
+                }
             }
             else
             {
@@ -900,6 +905,74 @@ PyObject *getFaxOutJobStatus(PyObject *self, PyObject *args)
     aJobStatus = getJobStatus(aJobID,printer_name,device_uri);
 abort:
     return Py_BuildValue("i", aJobStatus);
+}
+
+static PyObject *fax_job_request(PyObject *args, int cancel)
+{
+    const char *printer_name, *device_uri;
+    int job_id;
+    ipp_t *response;
+    ipp_attribute_t *state, *reasons, *message;
+    char reason_text[2048] = "";
+    const char *message_text = "";
+    PyObject *result;
+
+    if (!PyArg_ParseTuple(args, "iss", &job_id, &printer_name, &device_uri))
+        return NULL;
+    if (job_id <= 0)
+    {
+        PyErr_SetString(PyExc_ValueError, "Fax device job ID must be positive");
+        return NULL;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    response = faxJobRequest(job_id, printer_name, device_uri, cancel);
+    Py_END_ALLOW_THREADS
+    if (!response)
+    {
+        const char *error = cupsLastErrorString();
+        PyErr_Format(PyExc_RuntimeError, "No response for fax device job %d: %s",
+                     job_id, error ? error : "connection or request failed");
+        return NULL;
+    }
+    if (ippGetStatusCode(response) >= IPP_STATUS_REDIRECTION_OTHER_SITE)
+    {
+        PyErr_Format(PyExc_RuntimeError, "Fax device job %d: %s", job_id,
+                     ippErrorString(ippGetStatusCode(response)));
+        ippDelete(response);
+        return NULL;
+    }
+    if (cancel)
+    {
+        ippDelete(response);
+        Py_RETURN_NONE;
+    }
+    state = ippFindAttribute(response, "job-state", IPP_TAG_ENUM);
+    if (!state || ippGetInteger(state, 0) < 3 || ippGetInteger(state, 0) > 9)
+    {
+        ippDelete(response);
+        PyErr_SetString(PyExc_RuntimeError, "Fax response has no valid job-state");
+        return NULL;
+    }
+    reasons = ippFindAttribute(response, "job-state-reasons", IPP_TAG_KEYWORD);
+    message = ippFindAttribute(response, "job-state-message", IPP_TAG_TEXT);
+    if (reasons)
+        ippAttributeString(reasons, reason_text, sizeof(reason_text));
+    if (message)
+        message_text = ippGetString(message, 0, NULL);
+    result = Py_BuildValue("(iss)", ippGetInteger(state, 0), reason_text,
+                           message_text ? message_text : "");
+    ippDelete(response);
+    return result;
+}
+
+static PyObject *getFaxJobState(PyObject *self, PyObject *args)
+{
+    return fax_job_request(args, 0);
+}
+
+static PyObject *cancelFaxOutJob(PyObject *self, PyObject *args)
+{
+    return fax_job_request(args, 1);
 }
 
 PyObject *sendFaxOutJob(PyObject *self, PyObject *args)
@@ -1693,6 +1766,8 @@ static PyMethodDef cupsext_methods[] =
         {"getStatusAttributes", (PyCFunction)getStatusAttributes, METH_VARARGS},
         {"getFaxModemAttributes", (PyCFunction)getFaxModemAttributes, METH_VARARGS},
         {"sendFaxOutJob", (PyCFunction)sendFaxOutJob, METH_VARARGS},
+        {"getFaxJobState", (PyCFunction)getFaxJobState, METH_VARARGS},
+        {"cancelFaxOutJob", (PyCFunction)cancelFaxOutJob, METH_VARARGS},
         {"getFaxOutJobStatus", (PyCFunction)getFaxOutJobStatus, METH_VARARGS},        
         {NULL, NULL}};
 

@@ -28,18 +28,23 @@
 #AC_PREREQ(2.59)
 
 
-AC_INIT([HP Linux Imaging and Printing], [3.26.6], [3.26.6], [hplip])
 
+AC_INIT([HP Linux Imaging and Printing], [3.26.10], [3.26.10], [hplip])
+
+# Tells aclocal/libtoolize where to place libtool's macros so LT_INIT always resolves, regardless of the host's system-wide aclocal dirlist
+# AC_CONFIG_MACRO_DIR (singular) is used for compatibility with autoconf < 2.70 (e.g. paired with automake 1.11)
+AC_CONFIG_MACRO_DIR([m4])
 
 #AM_INIT_AUTOMAKE([1.9 foreign])
 AM_INIT_AUTOMAKE
 AC_DISABLE_STATIC
-
+#AM_INIT_AUTOMAKE([subdir-objects])
 # Checks for programs.
 AC_PROG_CXX
 AC_PROG_CC
 AC_PROG_INSTALL
-AC_PROG_LIBTOOL
+# LT_INIT replaces the deprecated AC_PROG_LIBTOOL/AC_DISABLE_STATIC pair
+LT_INIT([disable-static])
 
 # Checks for required libraries, don't set global -lpthread, -lm, -ljpeg, ... here, set in Makefile.
 AC_CHECK_LIB([pthread], [pthread_create], [LIBS="$LIBS"], [AC_MSG_ERROR([cannot find libpthread support], 7)])
@@ -623,6 +628,7 @@ if test "$class_driver" = "no" && test "$hpijs_only_build" = "no" && test "$hpcu
 fi
 
 SAVE_CPPFLAGS="$CPPFLAGS"
+save_CFLAGS="$CFLAGS"
 CFLAGS=`python-config --includes`
 if [ $? -eq 0 ] 
 then
@@ -797,6 +803,22 @@ AS_IF([test "x$GCC" = "xyes"], [
     [SECURITY_CFLAGS="$SECURITY_CFLAGS -fcf-protection"
      AC_MSG_RESULT([yes])],
     [AC_MSG_RESULT([no])])
+
+  AC_MSG_CHECKING([whether gcc accepts -fPIE])
+  CFLAGS="$save_CFLAGS -fPIE"
+  AC_COMPILE_IFELSE([AC_LANG_PROGRAM()],
+    [SECURITY_CFLAGS="$SECURITY_CFLAGS -fPIE"
+     AC_MSG_RESULT([yes])],
+    [AC_MSG_RESULT([no])])
+
+  AC_MSG_CHECKING([whether linker accepts -pie])
+  CFLAGS="$save_CFLAGS -fPIE"
+  LDFLAGS="$save_LDFLAGS -pie"
+  AC_LINK_IFELSE([AC_LANG_PROGRAM()],
+    [SECURITY_LDFLAGS="$SECURITY_LDFLAGS -pie"
+     AC_MSG_RESULT([yes])],
+    [AC_MSG_RESULT([no])])
+  CFLAGS="$save_CFLAGS"
 
   AC_MSG_CHECKING([whether linker accepts -Wl,-z,relro])
   LDFLAGS="$save_LDFLAGS -Wl,-z,relro"

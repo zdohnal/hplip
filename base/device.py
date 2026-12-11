@@ -2689,6 +2689,26 @@ Content-length: %d\r
     
 
 
+if not hasattr(urllib_request, 'URLopener'):
+    # urllib.request.URLopener was deprecated since Python 3.3 and removed in
+    # Python 3.13+. The LocalOpener* classes below only rely on its
+    # scheme-dispatch behavior (open() calling open_<scheme>()), so provide a
+    # minimal compatible replacement.
+    class _URLopenerCompat(object):
+        def __init__(self, proxies=None, **x509):
+            self.proxies = proxies or {}
+
+        def open(self, fullurl, data=None):
+            urltype = fullurl.split(':', 1)[0]
+            name = 'open_' + urltype.replace('-', '_')
+            opener = getattr(self, name, None)
+            if opener is None:
+                raise IOError('url error', 'unknown url type: %s' % urltype)
+            return opener(fullurl) if data is None else opener(fullurl, data)
+
+    urllib_request.URLopener = _URLopenerCompat
+
+
 # URLs: hp:/usb/HP_LaserJet_3050?serial=00XXXXXXXXXX&loc=/hp/device/info_device_status.xml
 class LocalOpener(urllib_request.URLopener):
     def open_hp(self, url, dev):

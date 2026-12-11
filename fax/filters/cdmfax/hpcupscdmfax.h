@@ -48,7 +48,6 @@ extern "C"
 #include <setjmp.h>
 }
 
-#define STORE_JPEG
 #define PRINT_CUPS_HEADER
 
 typedef unsigned char BYTE;

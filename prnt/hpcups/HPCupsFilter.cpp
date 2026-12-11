@@ -43,6 +43,7 @@
 #include "utils.h"
 
 #define HP_FILE_VERSION_STR    "03.09.08.0"
+#define MAX_SANE_RASTER_WIDTH  100000u  // sanity cap on raster width (pixels), CWE-122
 
 static HPCupsFilter    filter;
 
@@ -475,6 +476,11 @@ DRIVER_ERROR HPCupsFilter::startPage (cups_page_header2_t *cups_header)
     uname(&uts_name);
     strncpy(m_JA.job_title, m_argv[3], sizeof(m_JA.job_title)-1);
     strncpy(m_JA.user_name, m_argv[2], sizeof(m_JA.user_name)-1);
+    if (!is_safe_path_component(m_JA.user_name))
+    {
+        dbglog("ERROR: rejected unsafe user_name from argv[2]: [%s]\n", m_JA.user_name);
+        strncpy(m_JA.user_name, "unknown", sizeof(m_JA.user_name)-1);
+    }
     strncpy(m_JA.host_name, uts_name.nodename, sizeof(m_JA.host_name)-1);
     strncpy(m_JA.os_name, uts_name.sysname, sizeof(m_JA.os_name)-1);
     getdomainname(m_JA.domain_name, sizeof(m_JA.domain_name) - 1);
@@ -583,6 +589,11 @@ int HPCupsFilter::StartPrintJob(int  argc, char *argv[])
     m_iLogLevel = getHPLogLevel();
     m_JA.job_id = atoi(argv[1]);
     strncpy(m_JA.user_name,argv[2],sizeof(m_JA.user_name)-1);
+    if (!is_safe_path_component(m_JA.user_name))
+    {
+        dbglog("ERROR: rejected unsafe user_name from argv[2]: [%s]\n", m_JA.user_name);
+        strncpy(m_JA.user_name, "unknown", sizeof(m_JA.user_name)-1);
+    }
 
     m_ppd = ppdOpenFile(getenv("PPD"));
     if (m_ppd == NULL) {
@@ -741,17 +752,23 @@ int HPCupsFilter::processRasterData(cups_raster_t *cups_raster)
             }
 
             if (cups_header.cupsColorSpace == CUPS_CSPACE_RGBW) {
-                rgbRaster = new BYTE[cups_header.cupsWidth * 3];
+                // Reject crafted widths before sizing allocations (CWE-122 / CWE-190)
+                if (cups_header.cupsWidth == 0 || cups_header.cupsWidth > MAX_SANE_RASTER_WIDTH) {
+                    dbglog("DEBUG: rejecting job, invalid cupsWidth=%u\n", cups_header.cupsWidth);
+                    return JOB_CANCELED;
+                }
+                size_t width = (size_t) cups_header.cupsWidth;
+                rgbRaster = new BYTE[width * 3];
                 if (rgbRaster == NULL) {
                     return ALLOCMEM_ERROR;
                 }
-                kRaster = new BYTE[cups_header.cupsWidth];
+                kRaster = new BYTE[width];
                 if (kRaster == NULL) {
                     delete [] rgbRaster;
                     return ALLOCMEM_ERROR;
                 }
-                memset (kRaster, 0, cups_header.cupsWidth);
-                memset (rgbRaster, 0xFF, cups_header.cupsWidth * 3);
+                memset (kRaster, 0, width);
+                memset (rgbRaster, 0xFF, width * 3);
             }
         } // end of if(current_page_number == 1)
 
@@ -790,7 +807,7 @@ int HPCupsFilter::processRasterData(cups_raster_t *cups_raster)
                 createTempFile(szFileName, &cfp);
                 if (cfp)
                 {
-                    chmod (szFileName, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+                    fchmod (fileno(cfp), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
                 }
             }
 
@@ -801,7 +818,7 @@ int HPCupsFilter::processRasterData(cups_raster_t *cups_raster)
                 createTempFile(szFileName, &kfp);
                 if (kfp)
                 {
-                    chmod (szFileName, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+                    fchmod (fileno(kfp), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
                 }
             }
 

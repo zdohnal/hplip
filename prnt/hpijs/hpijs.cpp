@@ -98,13 +98,14 @@ void setLogLevel(UXServices *pSS, char*user_name)
     if (pSS->m_iLogLevel & SAVE_PCL_FILE)
     {
         char    szFileName[MAX_FILE_PATH_LEN];
-        snprintf (szFileName,sizeof(szFileName), "%s/hp_%s_ijs_%d_XXXXXX", CUPS_TMP_DIR, user_name,  getpid());
+        const char *safe_user_name = is_safe_path_component(user_name) ? user_name : "unknown";
+        snprintf (szFileName,sizeof(szFileName), "%s/hp_%s_ijs_%d_XXXXXX", CUPS_TMP_DIR, safe_user_name,  getpid());
         createTempFile(szFileName, &pSS->outfp);
 
 //	pSS->outfp = fopen (szFileName, "w");
 	if (pSS->outfp)
 	{
-	    chmod (szFileName, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+	    fchmod (fileno(pSS->outfp), S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
 	}
     }
 }

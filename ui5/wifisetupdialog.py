@@ -122,6 +122,12 @@ class PasswordDialog(QDialog):
     def __tr(self,s,c = None):
         return qApp.translate("SetupDialog",s,c)
 
+def beginBlockingWaitCursor():
+    # The following device I/O blocks the GUI thread, so let Qt apply the cursor
+    # and repaint (e.g. the just-closed PIN dialog) before blocking; user input is not processed.
+    beginWaitCursor()
+    QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+
 def showPasswordUI(prompt, userName=None, allowUsernameEdit=True):
     try:
         dlg = PasswordDialog(prompt, None)
@@ -346,48 +352,65 @@ class WifiSetupDialog(QDialog, Ui_Dialog):
         self.num_networks = 0
 
         #Get authentication token
-        if self.wifiObj == CdmWifi:
-            if self.wifiObj.getCDMToken_pushbutton(self.dev):
-                log.debug("authenticated via getCDMToken_pushbutton")
-            else:
-                prompt = "Enter printer's username and password"
-                while True:
-                    rtnvalue,uname, password = showPasswordUI(prompt,userName="administrator")
-                    if rtnvalue == 0:
-                        return
-                    ret = self.wifiObj.getCDMToken(self.dev, uname, password)
-                    if ret == True:
-                        break
-                    prompt =  "Invalid Username/Password\n.Please renter printer's username and password" 
-
+        beginBlockingWaitCursor()
         try:
-            adaptor_list = self.wifiObj.getWifiAdaptorID(self.dev)           
-        except Error as e:
-            self.showIOError(e)
-            return
-        
-        if len(adaptor_list) == 0: 
-            FailureUI(self, self.__tr("<b>Unable to locate wireless hardware on device.</b>"))
-            if self.dev is not None:
-                self.dev.close()
+            if self.wifiObj == CdmWifi:
+                if self.wifiObj.getCDMToken_pushbutton(self.dev):
+                    log.debug("authenticated via getCDMToken_pushbutton")
+                else:
+                    prompt = "Enter printer's username and password"
+                    while True:
+                        endWaitCursor()
+                        rtnvalue,uname, password = showPasswordUI(prompt,userName="administrator")
+                        beginBlockingWaitCursor()
+                        if rtnvalue == 0:
+                            return
+                        ret = self.wifiObj.getCDMToken(self.dev, uname, password)
+                        if ret == True:
+                            break
+                        prompt =  "Invalid Username/Password\n.Please renter printer's username and password" 
 
-            self.close()
+            try:
+                adaptor_list = self.wifiObj.getWifiAdaptorID(self.dev)           
+            except Error as e:
+                endWaitCursor()
+                self.showIOError(e)
+                beginWaitCursor()
+                return
+            
+            if len(adaptor_list) == 0: 
+                endWaitCursor()
+                FailureUI(self, self.__tr("<b>Unable to locate wireless hardware on device.</b>"))
+                beginWaitCursor()
+                if self.dev is not None:
+                    self.dev.close()
 
-        log.debug("Turning on wireless radio...")
-        try:            
-            self.adaptor_id, self.adapterName, state, presence =  self.wifiObj.setAdaptorPower(self.dev, adaptor_list )
-        except Error as e:
-            self.showIOError(e)
-            return
-        if self.adaptor_id == -1:
-            FailureUI(self, self.__tr("<b>Unable to turn on wireless adaptor.</b>"))
-            if self.dev is not None:
-                self.dev.close()
+                self.close()
+                return
 
-        log.debug("Adaptor ID: %s" % self.adaptor_id)
-        log.debug("Adaptor name: %s" % self.adapterName)
-        log.debug("Adaptor state: %s" % state)
-        log.debug("Adaptor presence: %s" % presence)
+            log.debug("Turning on wireless radio...")
+            try:            
+                self.adaptor_id, self.adapterName, state, presence =  self.wifiObj.setAdaptorPower(self.dev, adaptor_list )
+            except Error as e:
+                endWaitCursor()
+                self.showIOError(e)
+                beginWaitCursor()
+                return
+            if self.adaptor_id == -1:
+                endWaitCursor()
+                FailureUI(self, self.__tr("<b>Unable to turn on wireless adaptor.</b>"))
+                beginWaitCursor()
+                if self.dev is not None:
+                    self.dev.close()
+                self.close()
+                return
+
+            log.debug("Adaptor ID: %s" % self.adaptor_id)
+            log.debug("Adaptor name: %s" % self.adapterName)
+            log.debug("Adaptor state: %s" % state)
+            log.debug("Adaptor presence: %s" % presence)
+        finally:
+            endWaitCursor()
 
         self.performScan()
         self.setNextButton(BUTTON_NEXT)
@@ -395,7 +418,7 @@ class WifiSetupDialog(QDialog, Ui_Dialog):
 
 
     def performScan(self):
-        beginWaitCursor()
+        beginBlockingWaitCursor()
         try:
             self.ssid = to_unicode(self.SSIDLineEdit.text())
             if self.directed and self.ssid:

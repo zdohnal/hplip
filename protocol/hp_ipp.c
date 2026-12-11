@@ -153,10 +153,11 @@ int addCupsPrinter(char *name, char *device_uri, char *location, char *ppd_file,
 {
     char printer_uri[HTTP_MAX_URI];
     cups_lang_t *language; /* Default language */
-    int ret_status = 0;
     ipp_status_t status = IPP_BAD_REQUEST;
     ipp_t *request = NULL, /* IPP Request */
         *response = NULL;  /* IPP Response */
+    const char *username = NULL;
+    int escalated = 0;
 
     if ((strlen(ppd_file) > 0 && strlen(model) > 0) ||
         (strlen(ppd_file) == 0 && strlen(model) == 0))
@@ -176,7 +177,6 @@ int addCupsPrinter(char *name, char *device_uri, char *location, char *ppd_file,
 
     sprintf(printer_uri, "ipp://localhost/printers/%s", name);
 
-    cupsSetUser("root");
     /* Connect to the HTTP server */
     if (acquireCupsInstance() == NULL)
     {
@@ -184,6 +184,7 @@ int addCupsPrinter(char *name, char *device_uri, char *location, char *ppd_file,
         goto abort;
     }
 
+retry:
     /* Assemble the IPP request */
     request = ippNew();
     language = cupsLangDefault();
@@ -239,21 +240,34 @@ int addCupsPrinter(char *name, char *device_uri, char *location, char *ppd_file,
         auth_cancel_req = 0; // Reseting cancel request.
     }
 
-    if (status <= IPP_OK_CONFLICT)
+    if (response != NULL)
     {
-        status = IPP_OK;
-        ret_status = 0;
-    }
-    else
-    {
-        ret_status = 1;
+        ippDelete(response);
+        response = NULL;
     }
 
+    // Real identity lacked privilege (e.g. RHEL user not in SystemGroup): escalate once with an explicit root credential prompt instead of giving up.
+    if (status == IPP_FORBIDDEN && !escalated)
+    {
+        escalated = 1;
+        username = cupsUser();
+        _releaseCupsInstance();
+        cupsSetUser("root");
+        if (acquireCupsInstance() != NULL)
+            goto retry;
+    }
+
+    if (status <= IPP_OK_CONFLICT)
+        status = IPP_OK;
+
 abort:
+    if (username)
+        cupsSetUser(username); // restore real identity after an escalation attempt, successful or not
+
     if (response != NULL)
         ippDelete(response);
 
-    return ret_status;
+    return status;  // preserve the real IPP status so callers can detect IPP_FORBIDDEN and retry with fresh auth
 }
 
 int delCupsPrinter(char *pr_name)
@@ -777,6 +791,8 @@ ipp_t *networkDoRequestFax(ipp_t *request, char *device_uri)
     }
 
 abort:
+    if (http != NULL)
+        httpClose(http);
 
     return response;
 }
@@ -972,6 +988,8 @@ ipp_t *networkDoRequest(ipp_t *request, char *device_uri, const char *resource)
     }
 
 abort:
+    if (http != NULL)
+        httpClose(http);
 
     return response;
 }
@@ -1432,6 +1450,56 @@ int getJobStatus(int iJobID, const char *iPrinterName, const char *iDeviceUri)
     }
 }
 
+ipp_t *faxJobRequest(int job_id, const char *printer_name, const char *device_uri, int cancel)
+{
+    char ip[HPMUD_LINE_SIZE] = {0};
+    char uri[HTTP_MAX_URI] = {0};
+    ipp_t *request, *response;
+    http_t *connection;
+    static const char *attrs[] = {
+        "job-state", "job-state-reasons", "job-state-message"
+    };
+
+    if (strcasestr(device_uri, ":/net") != NULL)
+    {
+        hpmud_get_uri_datalink(device_uri, ip, sizeof(ip));
+        snprintf(uri, sizeof(uri), "ipp://%s/ipp/faxout", ip);
+    }
+    else
+        snprintf(uri, sizeof(uri), "ipp://localhost/printers/%s/ipp/faxout", printer_name);
+
+    request = ippNewRequest(cancel ? IPP_OP_CANCEL_JOB : IPP_OP_GET_JOB_ATTRIBUTES);
+    if (!request)
+        return NULL;
+    initializeIPPRequest(request);
+    ippAddString(request, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, uri);
+    ippAddInteger(request, IPP_TAG_OPERATION, IPP_TAG_INTEGER, "job-id", job_id);
+    ippAddString(request, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, cupsUser());
+    if (!cancel)
+        ippAddStrings(request, IPP_TAG_OPERATION, IPP_TAG_KEYWORD, "requested-attributes",
+                      sizeof(attrs) / sizeof(attrs[0]), NULL, attrs);
+
+    if (strcasestr(device_uri, ":/usb") != NULL)
+        return usbDoRequest(request, (char *)device_uri, "/ipp/faxout");
+    if (strcasestr(device_uri, ":/net") == NULL)
+    {
+        ippDelete(request);
+        BUG("CDM fax: invalid device URI for job monitoring\n");
+        return NULL;
+    }
+    connection = httpConnect2(ip, ippPort(), NULL, AF_UNSPEC, cupsEncryption(), 1, 15000, NULL);
+    if (!connection)
+    {
+        ippDelete(request);
+        BUG("CDM fax: unable to connect for device job %d\n", job_id);
+        return NULL;
+    }
+    httpSetTimeout(connection, 15.0, NULL, NULL);
+    response = cupsDoRequest(connection, request, "/ipp/faxout");
+    httpClose(connection);
+    return response;
+}
+
 HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const char *iFileName, const char *iFaxNumber)
 {
     ipp_t *request = NULL, *response = NULL;
@@ -1443,6 +1511,7 @@ HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const 
     char aFaxNumberUri[HTTP_MAX_URI] = {0};
     int infile = 0;
 
+    syslog(LOG_INFO, "HPLIP CDM fax: preparing IPP submission");
     if (!validate_fax_filename(iFileName, safeFileName, sizeof(safeFileName)))
     {
         BUG("Invalid fax filename: %s\n", (iFileName != NULL) ? iFileName : "(null)");
@@ -1456,6 +1525,7 @@ HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const 
         faxNumber = ippNew();
         if (!faxNumber)
         {
+            BUG("CDM fax: unable to allocate destination IPP collection\n");
             return HPIPP_ERROR;
         }
 
@@ -1479,6 +1549,7 @@ HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const 
         {
             ippDelete(faxNumber);
         }
+        syslog(LOG_INFO, "HPLIP CDM fax: submitting to %s, format=application/octet-stream", uri);
         // Send request to the server based on connection
         if (strcasestr(iDeviceUri, ":/usb") != NULL)
         {       
@@ -1501,9 +1572,27 @@ HPIPP_RESULT sendFaxJob(const char *iDeviceUri, const char *iPrinterName, const 
 
         if (response != NULL)
         {
-            aJobID = ippGetInteger(ippFindAttribute(response, "job-id", IPP_TAG_INTEGER), 0);
+            ipp_attribute_t *job_id_attr = ippFindAttribute(response, "job-id", IPP_TAG_INTEGER);
+            ipp_attribute_t *message_attr = ippFindAttribute(response, "status-message", IPP_TAG_TEXT);
+            const char *message = message_attr ? ippGetString(message_attr, 0, NULL) : NULL;
+            ipp_status_t status = ippGetStatusCode(response);
+            aJobID = job_id_attr ? ippGetInteger(job_id_attr, 0) : 0;
+            syslog(LOG_INFO, "HPLIP CDM fax: IPP response status=0x%04x (%s), message=%s, device job ID=%d",
+                   (unsigned int)status, ippErrorString(status),
+                   message ? message : "(none)", aJobID);
+            if (status >= IPP_STATUS_REDIRECTION_OTHER_SITE)
+                aJobID = 0;
             ippDelete(response);
         }
+        else
+        {
+            BUG("CDM fax: no IPP submission response; cups status=0x%04x (%s)\n",
+                (unsigned int)cupsLastError(), cupsLastErrorString());
+        }
+    }
+    else
+    {
+        BUG("CDM fax: unable to allocate IPP submission request\n");
     }
     return aJobID;
 }
@@ -1641,15 +1730,26 @@ ipp_t *networkDoFileRequest(ipp_t *request, char *device_uri, const char *resour
     // Create http connection
     http = httpConnectEncrypt(ip, ippPort(), cupsEncryption());
     if (http == NULL)
+    {
+        BUG("CDM fax: connection to %s:%d failed; errno=%d (%s), cups=%s\n",
+            ip, ippPort(), errno, strerror(errno), cupsLastErrorString());
         return NULL;
+    }
 
     if (request == NULL)
     {
+        BUG("CDM fax: cannot submit NULL IPP request\n");
+        httpClose(http);
         return NULL;
     }
+    syslog(LOG_INFO, "HPLIP CDM fax: connected to %s:%d; sending file request to %s",
+           ip, ippPort(), resource);
     // Send the request and get a response.
     if ((response = cupsDoFileRequest(http, request, resource, iFilename)) == NULL)
     {
+        BUG("CDM fax: file request to %s failed; cups status=0x%04x (%s)\n",
+            resource, (unsigned int)cupsLastError(), cupsLastErrorString());
+        httpClose(http);
         return response;
     }
     httpClose(http);

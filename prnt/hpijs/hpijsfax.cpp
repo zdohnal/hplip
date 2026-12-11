@@ -284,6 +284,13 @@ int hpijsFaxServer (int argc, char **argv)
    if (argc > 2)
         strncpy(user_name, argv[2], sizeof(user_name));
 
+    if (!is_safe_path_component(user_name))
+    {
+        BUG("ERROR: rejected unsafe user_name from argv[2]: [%s]\n", user_name);
+        memset(user_name, 0, sizeof(user_name));
+        strncpy(user_name, "unknown", sizeof(user_name)-1);
+    }
+
     snprintf(hpFileName,sizeof(hpFileName),"%s/hp_%s_ijsfax_Log_XXXXXX",CUPS_TMP_DIR, user_name);
 
 

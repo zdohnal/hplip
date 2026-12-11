@@ -50,122 +50,189 @@ static char *LibCopyright = "(c) Copyright Hewlett-Packard Company, 1995, 1996, 
 #define HP_Mask8(value) (HP_UByte) (255 & (value))
 
 #define HP_MEMALLOC(size) malloc(size)
-#define HP_MEMDEALLOC(ptr) if (ptr) free(ptr); ptr=NULL;
+
+template <typename T>
+static inline void HP_MEMDEALLOC(T *&ptr)
+{
+    if (ptr)
+    {
+        free(ptr);
+    }
+    ptr = NULL;
+}
 
 
 #ifndef HP_WindowsAPI
 
-/* following macro adds an 8-bit value to the attribute list */
-#define HP_AddToListByte(pStream, value) \
-    {\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen++]= \
-                HP_Mask8(value);\
-            pStream->HP_CurrentStreamLen++; \
-        }\
-    }
+HP_UInt32 HP_Real32ToUInt32(HP_Real32 realNumber);
 
-/* following macro adds a 16-bit value to the attribute list */
-#define HP_AddToListInt16(pStream, value) \
-    {\
-        HP_UInt16 localVal = (HP_UInt16) value;\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen]  = \
-                HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]= \
-                HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_CurrentBufferLen+=HP_Int16Len;\
-            pStream->HP_CurrentStreamLen+=HP_Int16Len;\
-        }\
+/* following function adds an 8-bit value to the attribute list */
+static inline void HP_AddToListByte(HP_StreamHandleType pStream, HP_UByte value)
+{
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_ByteLen >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen++] =
+                HP_Mask8(value);
+            pStream->HP_CurrentStreamLen++;
+        }
     }
-    
-/* following macro adds a 32-bit value to the attribute list */
-#define HP_AddToListInt32(pStream, value) \
-    {\
-        HP_UInt32 localVal = value;\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen]  = \
-                    HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]= \
-                    HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+2]= \
-                    HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+3]= \
-                    HP_Mask8(localVal>>8);\
-            pStream->HP_CurrentBufferLen+=HP_Int32Len;\
-            pStream->HP_CurrentStreamLen+=HP_Int32Len;\
-        }\
+}
+
+/* following function adds a 16-bit value to the attribute list */
+static inline void HP_AddToListInt16(HP_StreamHandleType pStream, HP_UInt16 value)
+{
+    HP_UInt16 localVal = value;
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Int16Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] =
+                HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] =
+                HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_CurrentBufferLen += HP_Int16Len;
+            pStream->HP_CurrentStreamLen += HP_Int16Len;
+        }
     }
-                             
+}
+
+/* following function adds a 32-bit value to the attribute list */
+static inline void HP_AddToListInt32(HP_StreamHandleType pStream, HP_UInt32 value)
+{
+    HP_UInt32 localVal = value;
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Int32Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] =
+                HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] =
+                HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 2] =
+                HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 3] =
+                HP_Mask8(localVal >> 8);
+            pStream->HP_CurrentBufferLen += HP_Int32Len;
+            pStream->HP_CurrentStreamLen += HP_Int32Len;
+        }
+    }
+}
+
 /* the following adds a 32-bit real value to the attribute list */
-#define HP_AddToListReal32(pStream, value) \
-    {\
-        HP_UInt32 localVal = (HP_UInt32) HP_Real32ToUInt32(value);\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] \
-                     = HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]= \
-                     HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+2]= \
-                     HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+3]= \
-                    HP_Mask8(localVal>>8);\
-            pStream->HP_CurrentBufferLen+=HP_Real32Len;\
-            pStream->HP_CurrentStreamLen+=HP_Real32Len;\
-        }\
-    }   
-
-/* the following macros are for BIG_ENDIAN native machines */
-/* (most significant byte first)                           */
-
-/* following macro adds a 16-bit value to the attribute list */
-#define HP_AddToListInt16MSB(pStream, value) \
-    {\
-        HP_UInt16 localVal = value;\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]  = HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen]= HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_CurrentBufferLen+=HP_Int16Len;\
-            pStream->HP_CurrentStreamLen+=HP_Int16Len;\
-        }\
+static inline void HP_AddToListReal32(HP_StreamHandleType pStream, HP_Real32 value)
+{
+    HP_UInt32 localVal = (HP_UInt32) HP_Real32ToUInt32(value);
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Real32Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] =
+                HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] =
+                HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 2] =
+                HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 3] =
+                HP_Mask8(localVal >> 8);
+            pStream->HP_CurrentBufferLen += HP_Real32Len;
+            pStream->HP_CurrentStreamLen += HP_Real32Len;
+        }
     }
-    
-/* following macro adds a 32-bit value to the attribute list */
-#define HP_AddToListInt32MSB(pStream, value) \
-    {\
-        HP_UInt32 localVal = value;\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+3]  = HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+2]= HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]= HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen]= HP_Mask8(localVal>>8);\
-            pStream->HP_CurrentBufferLen+=HP_Int32Len;\
-            pStream->HP_CurrentStreamLen+=HP_Int32Len;\
-        }\
+}
+
+/* the following functions are for BIG_ENDIAN native machines */
+/* (most significant byte first)                              */
+
+/* following function adds a 16-bit value to the attribute list */
+static inline void HP_AddToListInt16MSB(HP_StreamHandleType pStream, HP_UInt16 value)
+{
+    HP_UInt16 localVal = value;
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Int16Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] = HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] = HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_CurrentBufferLen += HP_Int16Len;
+            pStream->HP_CurrentStreamLen += HP_Int16Len;
+        }
     }
-                             
+}
+
+/* following function adds a 32-bit value to the attribute list */
+static inline void HP_AddToListInt32MSB(HP_StreamHandleType pStream, HP_UInt32 value)
+{
+    HP_UInt32 localVal = value;
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Int32Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 3] = HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 2] = HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] = HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] = HP_Mask8(localVal >> 8);
+            pStream->HP_CurrentBufferLen += HP_Int32Len;
+            pStream->HP_CurrentStreamLen += HP_Int32Len;
+        }
+    }
+}
+
 /* the following adds a 32-bit real value to the attribute list */
-#define HP_AddToListReal32MSB(pStream, value) \
-    {\
-        HP_UInt32 localVal = (HP_UInt32) HP_Real32ToUInt32(value);\
-        if (HP_NoErrors(pStream)) \
-        {\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+3]  = HP_Mask8(localVal);\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+2]= HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen+1]= HP_Mask8(localVal=(localVal>>8));\
-            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen]= HP_Mask8(localVal>>8);\
-            pStream->HP_CurrentBufferLen+=HP_Real32Len;\
-            pStream->HP_CurrentStreamLen+=HP_Real32Len;\
-        }\
-    }   
+static inline void HP_AddToListReal32MSB(HP_StreamHandleType pStream, HP_Real32 value)
+{
+    HP_UInt32 localVal = (HP_UInt32) HP_Real32ToUInt32(value);
+    if (HP_NoErrors(pStream))
+    {
+        if (pStream->HP_CurrentBufferLen + (HP_SInt32) HP_Real32Len >
+            pStream->HP_OutBufferMaxSize)
+        {
+            HP_SetErrorCode(pStream, HPERR_OutBufferOverflow);
+        }
+        else
+        {
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 3] = HP_Mask8(localVal);
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 2] = HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen + 1] = HP_Mask8(localVal = (localVal >> 8));
+            pStream->HP_OutBuffer[pStream->HP_CurrentBufferLen] = HP_Mask8(localVal >> 8);
+            pStream->HP_CurrentBufferLen += HP_Real32Len;
+            pStream->HP_CurrentStreamLen += HP_Real32Len;
+        }
+    }
+}
 
-#endif /* for all translation macros */
+#endif /* for all translation functions */
 
 
 #define HP_OpTagLen     0   /* byte length of operator value tag */

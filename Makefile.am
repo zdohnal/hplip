@@ -7,6 +7,12 @@ INCLUDES = -Iip -Iio/hpmud -Iscan/sane -Iprnt/hpijs -Icommon/
 CFLAGS+= -DCONFDIR=\"$(hplip_confdir)\"
 CXXFLAGS+= -DCONFDIR=\"$(hplip_confdir)\"
 
+# Hardening flags probed in configure.in (CWE-693). Appended to the user-level
+# variables so they also reach targets that define their own per-target flags.
+CFLAGS+= $(SECURITY_CFLAGS)
+CXXFLAGS+= $(SECURITY_CFLAGS)
+LDFLAGS+= $(SECURITY_LDFLAGS)
+
 # ASAN instrumentation is opt-in via configure --enable-asan-build.
 # This keeps production builds unchanged while allowing a debug validation build.
 AM_CFLAGS =
@@ -182,7 +188,7 @@ endif #HPLIP_CLASS_DRIVER
 dist_noinst_DATA += prnt/drv/hpijs.drv.in.template prnt/drv/hpcups.drv.in.template prnt/hpcups/libImageProcessor-x86_64.so prnt/hpcups/libImageProcessor-x86_32.so
 
 dist_noinst_DATA += prnt/ipp-usb/HPLIP.conf
-dist_noinst_SCRIPTS += dat2drv.py install.py  hplip-install init-suse-firewall init-iptables-firewall class_rpm_build.sh hplipclassdriver.spec createPPD.sh Makefile_dat2drv hpijs-drv
+dist_noinst_SCRIPTS += dat2drv.py install.py  hplip-install init-suse-firewall init-iptables-firewall init-ufw-firewall close-ufw-firewall class_rpm_build.sh hplipclassdriver.spec createPPD.sh Makefile_dat2drv hpijs-drv
 
 if !HPLIP_CLASS_DRIVER
 dist_noinst_DATA += scan/sane/hpaio.desc
@@ -886,6 +892,8 @@ if HPLIP_CLASS_DRIVER
 	rm -rf $(distdir)/Makefile_dat2drv
 	rm -rf $(distdir)/init-suse-firewall
 	rm -rf $(distdir)/init-iptables-firewall
+	rm -rf $(distdir)/init-ufw-firewall
+	rm -rf $(distdir)/close-ufw-firewall
 	rm -rf $(distdir)/hplip-install
 	rm -rf $(distdir)/hplip.list.in
 	rm -rf $(distdir)/hplip.conf.in

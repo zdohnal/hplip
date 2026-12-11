@@ -736,6 +736,18 @@ bugout:
     if (confptr)
         libusb_free_config_descriptor(confptr);
 
+    /* No matching device: musb_close() won't run for it, so release the context here. */
+    if (libusb_dev_list)
+    {
+        libusb_free_device_list(libusb_dev_list, 1);
+        libusb_dev_list = NULL;
+    }
+    if (libusb_ctx)
+    {
+        libusb_exit(libusb_ctx);
+        libusb_ctx = NULL;
+    }
+
     return NULL;
 }
 

@@ -205,6 +205,20 @@ extern "C" {
     */
 
     int createTempFile(char* szFileName, FILE** pFilePtr);
+
+    /*
+     * is_safe_path_component - reject CUPS-supplied strings (job-id,
+     * requesting-user-name) that could escape the intended directory when
+     * concatenated into a createTempFile() path template.
+     *
+     * inputs:
+     *  s - zero terminated string
+     *
+     * outputs:
+     *  return value - 1 if s is non-empty and contains no '/' character,
+     *                 0 otherwise (unsafe to use in a path template)
+     */
+    int is_safe_path_component(const char *s);
     int getHPLogLevel();
     unsigned char IsChromeOs(void);
 

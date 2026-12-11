@@ -1455,6 +1455,28 @@ def start(language, auto=True, test_depends=False,
                 else:
                     log.warn("Skipping firewall setup. If this port is blocked on your firewall when setting up network printers, use SLP discovery and device URIs with ?ip=x.x.x.x. When using hp-setup, choose 'SLP' discovery under 'Advanced'.")
 
+            open_slp_port = core.get_distro_ver_data(
+                'open_slp_port', None, distro_alternate_version)
+            if open_slp_port:
+                tui.title(
+                    "OPEN SLP FIREWALL PORT (MULTICAST PORT 427)")
+
+                paragraph = "In order to setup your printer on the network using SLP, it is required that your internet firewall allows connections on port 427. If this port is blocked by the firewall, connection to network printers using SLP will not be possible."
+
+                for p in tui.format_paragraph(paragraph):
+                    log.info(p)
+                log.info("")
+
+                ok, ans = tui.enter_yes_no(
+                    "Do you wish to open this port on your internet firewall")
+                if not ok:
+                    sys.exit(0)
+
+                if ans:
+                    services.run_open_slp_port(core, core.passwordObj)
+                else:
+                    log.warn("Skipping SLP firewall setup. Network printer discovery via SLP will not work until this port is opened.")
+
         #
         # Try to close running hp-systray (3.9.2 or later)
         #

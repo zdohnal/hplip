@@ -32,6 +32,8 @@ import syslog
 import time
 import operator
 import errno
+import pwd
+import stat
 import uuid
 
 if sys.version_info[0] == 3:
@@ -135,23 +137,41 @@ def get_tmp_dir_for_user(username):
     return '/tmp'
 
 
-def create_secure_fifo(tmp_dir, job_id):
+def create_secure_fifo(tmp_dir, job_id, uid, gid):
     # In /tmp, avoid predictable names to prevent opportunistic readers/races.
     if tmp_dir == '/tmp':
         for _ in range(32):
-            unique = os.path.join(tmp_dir, 'hp_fax-pipe-%d-%s' % (job_id, uuid.uuid4().hex))
+            fifo_path = os.path.join(tmp_dir, 'hp_fax-pipe-%d-%s' % (job_id, uuid.uuid4().hex))
             try:
-                os.mkfifo(unique, 0o600)
-                return unique
+                os.mkfifo(fifo_path, 0o600)
+                break
             except OSError as e:
                 if e.errno == errno.EEXIST:
                     continue
                 raise
 
-        raise OSError(errno.EEXIST, 'Unable to allocate unique FIFO name')
+        else:
+            raise OSError(errno.EEXIST, 'Unable to allocate unique FIFO name')
 
-    fifo_path = os.path.join(tmp_dir, 'hp_fax-pipe-%d' % job_id)
-    os.mkfifo(fifo_path, 0o600)
+    else:
+        fifo_path = os.path.join(tmp_dir, 'hp_fax-pipe-%d' % job_id)
+        os.mkfifo(fifo_path, 0o600)
+
+    fifo_fd = None
+    try:
+        fifo_fd = os.open(fifo_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        if not stat.S_ISFIFO(os.fstat(fifo_fd).st_mode):
+            raise OSError(errno.EINVAL, 'Fax pipe is not a FIFO', fifo_path)
+        os.fchmod(fifo_fd, 0o600)
+        # CUPS runs this backend as root; hpssd reads as the submitting user.
+        os.fchown(fifo_fd, uid, gid)
+    except OSError:
+        os.unlink(fifo_path)
+        raise
+    finally:
+        if fifo_fd is not None:
+            os.close(fifo_fd)
+
     return fifo_path
 
 # Send dbus event to hpssd on dbus system bus
@@ -290,6 +310,12 @@ else:
         bug("Invalid command line: invalid username.")
         sys.exit(CUPS_BACKEND_FAILED)
 
+    try:
+        fax_user = pwd.getpwnam(username)
+    except KeyError:
+        bug("Unknown fax submitting user: %s" % username)
+        sys.exit(CUPS_BACKEND_FAILED)
+
     send_message(device_uri, printer_name, EVENT_START_FAX_PRINT_JOB, username, job_id, title)
 
     try:
@@ -298,23 +324,34 @@ else:
         input_fd = 0
 
     tmp_dir = get_tmp_dir_for_user(username)
+    syslog.syslog(syslog.LOG_INFO,
+                  "HPLIP fax render job %d: backend euid=%d, recipient uid=%d gid=%d, temp directory=%s" %
+                  (job_id, os.geteuid(), fax_user.pw_uid, fax_user.pw_gid, tmp_dir))
 
     # Create the named pipe. Make sure it exists before sending
     # message to hppsd.
     try:
-        pipe_name = create_secure_fifo(tmp_dir, job_id)
-    except OSError:
-        if tmp_dir != '/tmp':
-            tmp_dir = '/tmp'
-            pipe_name = create_secure_fifo(tmp_dir, job_id)
-        else:
-            raise
+        try:
+            pipe_name = create_secure_fifo(tmp_dir, job_id, fax_user.pw_uid, fax_user.pw_gid)
+        except OSError as e:
+            if tmp_dir == '/tmp':
+                raise
+            log.debug("Unable to set up fax FIFO in %s, trying /tmp: %s" % (tmp_dir, e))
+            pipe_name = create_secure_fifo('/tmp', job_id, fax_user.pw_uid, fax_user.pw_gid)
+    except OSError as e:
+        bug("Unable to set up fax FIFO for user %s: %s" % (username, e))
+        sys.exit(CUPS_BACKEND_FAILED)
 
     # Send dbus event to hpssd
+    syslog.syslog(syslog.LOG_INFO,
+                  "HPLIP fax render job %d: announcing FIFO %s to status service" %
+                  (job_id, pipe_name))
     send_message(device_uri, printer_name, EVENT_FAX_RENDER_COMPLETE, username, job_id, title, pipe_name)
 
     # REVISIT:
+    syslog.syslog(syslog.LOG_INFO, "HPLIP fax render job %d: waiting for FIFO reader" % job_id)
     pipe = os.open(pipe_name, os.O_WRONLY)
+    syslog.syslog(syslog.LOG_INFO, "HPLIP fax render job %d: FIFO reader connected" % job_id)
 
     bytes_read = 0
     while True:
@@ -327,6 +364,8 @@ else:
         #syslog.syslog("Writing %d to pipe..." % len(data))
         bytes_read += len(data)
 
+    syslog.syslog(syslog.LOG_INFO, "HPLIP fax render job %d: copied %d bytes to status service" %
+                  (job_id, bytes_read))
     if not bytes_read:
         bug("No data on input file descriptor.")
         sys.exit(CUPS_BACKEND_FAILED)
@@ -336,5 +375,7 @@ else:
     os.unlink(pipe_name)
 
     send_message(device_uri, printer_name, EVENT_END_FAX_PRINT_JOB, username, job_id, title)
+    syslog.syslog(syslog.LOG_INFO,
+                  "HPLIP fax render job %d: handoff complete (not a fax transmission result)" % job_id)
 
     sys.exit(CUPS_BACKEND_OK)

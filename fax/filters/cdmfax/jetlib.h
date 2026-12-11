@@ -220,22 +220,38 @@ public:
 
 
 #ifndef ERRORFUNC
-#define     HP_SetErrorCode(pStream, value) \
-                (pStream)->HP_ErrorCode = (HP_ErrorCodeType) value; \
-                (pStream)->HP_ErrorCount++
+static inline void HP_SetErrorCode(HP_StreamHandleType pStream, HP_ErrorCodeType value)
+{
+    pStream->HP_ErrorCode = value;
+    pStream->HP_ErrorCount++;
+}
 #else
 extern void HP_SetErrorCode(HP_StreamHandleType pStream, HP_ErrorCodeType value);
 #endif
-#define     HP_GetErrorCode(pStream) (pStream)->HP_ErrorCode
-#define     HP_GetErrorCount(pStream) (pStream)->HP_ErrorCount
-#define     HP_NoErrors(pStream) (!(pStream)->HP_ErrorCode)
-#define     HP_LibErrors(pStream) (pStream->HP_ErrorCode < 0)
-
-#define HP_OutBufferRemaining(pStream) \
-        (pStream->HP_OutBufferMaxSize - pStream->HP_CurrentBufferLen)
-         
-#define HP_BufferOverflow (pStream) \
-                 (pStream->HP_CurrentBufferLen > pStream->HP_OutBufferMaxSize)
+static inline HP_ErrorCodeType HP_GetErrorCode(HP_StreamHandleType pStream)
+{
+    return pStream->HP_ErrorCode;
+}
+static inline HP_UInt16 HP_GetErrorCount(HP_StreamHandleType pStream)
+{
+    return pStream->HP_ErrorCount;
+}
+static inline HP_BOOL HP_NoErrors(HP_StreamHandleType pStream)
+{
+    return !pStream->HP_ErrorCode;
+}
+static inline HP_BOOL HP_LibErrors(HP_StreamHandleType pStream)
+{
+    return pStream->HP_ErrorCode < 0;
+}
+static inline HP_SInt32 HP_OutBufferRemaining(HP_StreamHandleType pStream)
+{
+    return pStream->HP_OutBufferMaxSize - pStream->HP_CurrentBufferLen;
+}
+static inline HP_BOOL HP_BufferOverflow(HP_StreamHandleType pStream)
+{
+    return pStream->HP_CurrentBufferLen > pStream->HP_OutBufferMaxSize;
+}
 
 #endif
 #endif
@@ -1243,14 +1259,20 @@ HP_UInt32FuncPrefix HP_FinishStream(HP_StreamHandleType pStream);
 extern HP_StreamHandleType HP_GetStreamHandle();
 #endif
 
-#define HP_GetStreamBuffLen(pStream) \
-        ((HP_UInt32) (pStream)->HP_CurrentBufferLen)
+static inline HP_UInt32 HP_GetStreamBuffLen(HP_StreamHandleType pStream)
+{
+    return (HP_UInt32) pStream->HP_CurrentBufferLen;
+}
 
-#define HP_GetCurrentStreamLen(pStream) \
-        ((HP_UInt32) (pStream)->HP_CurrentStreamLen)
+static inline HP_UInt32 HP_GetCurrentStreamLen(HP_StreamHandleType pStream)
+{
+    return (HP_UInt32) pStream->HP_CurrentStreamLen;
+}
 
-#define HP_GetStreamBuffPtr(pStream) \
-        (pStream)->HP_OutBuffer
+static inline HP_pUByte HP_GetStreamBuffPtr(HP_StreamHandleType pStream)
+{
+    return pStream->HP_OutBuffer;
+}
 
 HP_pUByte HP_GetStreamErrorText(HP_SInt16 errorNumber);
 

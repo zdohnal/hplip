@@ -59,6 +59,16 @@ using namespace std;
 static int iLogLevel = 1;
 char hpFileName[MAX_FILE_PATH_LEN];
 
+/* reject requesting-user-name/job-id values that could escape CUPS_TMP_DIR
+ * when concatenated into a createTempFile() path template. */
+static int is_safe_path_component(const char *s)
+{
+    if (s == NULL || s[0] == '\0')
+        return 0;
+
+    return strchr(s, '/') == NULL;
+}
+
 #define DBG(args...) syslog(LOG_INFO, __FILE__ " " STRINGIZE(__LINE__) ": " args)
 
 static void GetLogLevel()
@@ -151,6 +161,14 @@ bool CompressJPEG(cups_raster_t *cups_raster,
     // To remove the ugly if elses all over in this function.
     //
     int iColorsUsed = 1;
+    unsigned char * volatile buffer = NULL;
+
+    if (cups_header.cupsWidth == 0 || cups_header.cupsHeight == 0 ||
+        cups_header.cupsBytesPerLine < cups_header.cupsWidth * (unsigned int)iColorsUsed)
+    {
+        return false;
+    }
+
     //----------------------------------------------------------------
     //  Setup for compression
     //----------------------------------------------------------------
@@ -170,9 +188,13 @@ bool CompressJPEG(cups_raster_t *cups_raster,
 
         // If we get here, the JPEG code has signaled an error.
         //* We need to clean up the JPEG object, and return.
-
+        if (buffer != NULL)
+        {
+            free(buffer);
+            buffer = NULL;
+        }
         jpeg_destroy_compress(&cinfo);
-        return FALSE;
+        return false;
     }
     jpeg_create_compress(&cinfo);
     jpeg_set_defaults(&cinfo);
@@ -315,9 +337,13 @@ bool CompressJPEG(cups_raster_t *cups_raster,
 
     // do the jpeg compression
     JSAMPROW pRowArray[1];
-    unsigned char *buffer = NULL;
 
     buffer = (unsigned char *)malloc(cups_header.cupsBytesPerLine);
+    if (buffer == NULL)
+    {
+        jpeg_destroy_compress(&cinfo);
+        return false;
+    }
     /* read raster data */
     for (unsigned int y = 0; y < cups_header.cupsHeight; y++)
     {
@@ -330,6 +356,7 @@ bool CompressJPEG(cups_raster_t *cups_raster,
     if (buffer != NULL)
     {
         free(buffer);
+        buffer = NULL;
     }
     //----------------------------------------------------------------
     // JPEG Lib Step 6: Finish compression
@@ -422,8 +449,18 @@ int ProcessRasterData(cups_raster_t *cups_raster, int fdFax)
         fprintf(stderr, "m_ptJetlibStream->HP_CurrentBufferLen = %ld \n", m_ptJetlibStream->HP_CurrentBufferLen);
 
         fpJPEGBuffer = NULL;
+        fBufferSize = 0;
         fprintf(stderr, "b4 CompressJPEG \n");
-        CompressJPEG(cups_raster, cups_header, &m_QTableInfo, &fpJPEGBuffer, &fBufferSize);
+        if (!CompressJPEG(cups_raster, cups_header, &m_QTableInfo, &fpJPEGBuffer, &fBufferSize))
+        {
+            if (fpJPEGBuffer != NULL)
+            {
+                free(fpJPEGBuffer);
+                fpJPEGBuffer = NULL;
+            }
+            status = 1;
+            goto BUGOUT;
+        }
         fprintf(stderr, "after CompressJPEG \n");
         fprintf(stderr, "fBufferSize = %ld \n", fBufferSize);
         if (fpJPEGBuffer != NULL && fBufferSize > 0)
@@ -451,28 +488,44 @@ int ProcessRasterData(cups_raster_t *cups_raster, int fdFax)
             clearStream();
             HP_JR3ReadImage_1(m_ptJetlibStream, 0, cups_header.cupsHeight, hp_JetReadyVersion30, 0, dataLength);
             write(fdFax, m_ptJetlibStream->HP_OutBuffer, m_ptJetlibStream->HP_CurrentBufferLen);
-            // Send the data using HP_RawUByteArray
-            clearStream();
+            // Send the data using HP_RawUByteArray in chunks that fit HP_OutBufferMaxSize
             fprintf(stderr, "b4 HP_RawUByteArray \n");
-            HP_RawUByteArray(m_ptJetlibStream, pDataArray1, dataLength);
-#ifdef STORE_JPEG
-            char jepgFileName[MAX_FILE_PATH_LEN];
-            memset(jepgFileName, 0, MAX_FILE_PATH_LEN);
-            snprintf(jepgFileName, sizeof(jepgFileName), "%s/hp_fax_page%d.jpg", CUPS_TMP_DIR, iPageNum);
-            FILE *pFile = fopen(jepgFileName, "w+b");
-            if (pFile)
-                fwrite(fpJPEGBuffer, sizeof(BYTE), fBufferSize, pFile);
-            if (pFile)
-                fclose(pFile);
-#endif
+            long remaining = dataLength;
+            unsigned char *pChunk = pDataArray1;
+            while (remaining > 0)
+            {
+                long chunkLen = remaining > m_ptJetlibStream->HP_OutBufferMaxSize
+                                    ? m_ptJetlibStream->HP_OutBufferMaxSize
+                                    : remaining;
+                clearStream();
+                HP_RawUByteArray(m_ptJetlibStream, pChunk, chunkLen);
+                if (!HP_NoErrors(m_ptJetlibStream))
+                {
+                    break;
+                }
+                write(fdFax, m_ptJetlibStream->HP_OutBuffer, m_ptJetlibStream->HP_CurrentBufferLen);
+                pChunk += chunkLen;
+                remaining -= chunkLen;
+            }
+            if (iLogLevel & SAVE_PCL_FILE)
+            {
+                char jepgFileName[MAX_FILE_PATH_LEN];
+                FILE *pFile = NULL;
+                snprintf(jepgFileName, sizeof(jepgFileName), "%s/hp_fax_page%d_XXXXXX", CUPS_TMP_DIR, iPageNum);
+                if (createTempFile(jepgFileName, &pFile) >= 0 && pFile != NULL)
+                {
+                    fchmod(fileno(pFile), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+                    fwrite(fpJPEGBuffer, sizeof(BYTE), fBufferSize, pFile);
+                    fclose(pFile);
+                }
+            }
 
             fprintf(stderr, "m_ptJetlibStream->HP_CurrentBufferLen = %ld \n", m_ptJetlibStream->HP_CurrentBufferLen);
             fprintf(stderr, "after HP_RawUByteArray \n");
-            write(fdFax, m_ptJetlibStream->HP_OutBuffer, m_ptJetlibStream->HP_CurrentBufferLen);
             // write(fdFax, pDataArray1, dataLength);
             if (pDataArray != NULL)
             {
-                free(pDataArray);
+                delete[] pDataArray;
                 pDataArray = NULL;
                 pDataArray1 = NULL;
                 pDataArrayMoving = NULL;
@@ -500,6 +553,8 @@ void clearStream()
     {
         memset(m_ptJetlibStream->HP_OutBuffer, 0, m_ptJetlibStream->HP_OutBufferMaxSize);
         m_ptJetlibStream->HP_CurrentBufferLen = 0;
+        m_ptJetlibStream->HP_ErrorCode = 0;
+        m_ptJetlibStream->HP_ErrorCount = 0;
     }
 }
 
@@ -540,20 +595,44 @@ int createTempFile(char *szFileName, FILE **pFilePtr)
 {
     int iFD = -1;
 
+    if (pFilePtr != NULL)
+    {
+        *pFilePtr = NULL;
+    }
+
     if (szFileName == NULL || szFileName[0] == '\0' || pFilePtr == NULL)
     {
         // BUG("Invalid Filename/ pointer\n");
-        return 0;
+        return -1;
+    }
+
+    /* Defense in depth: reject residual directory traversal before mkstemp(). */
+    {
+        const char *base = strrchr(szFileName, '/');
+        if (base != NULL &&
+            (strstr(base + 1, "..") != NULL || strchr(base + 1, '/') != NULL ||
+             strstr(szFileName, "/..") != NULL || strncmp(szFileName, "..", 2) == 0))
+        {
+            BUG("Rejected suspicious template: [%s]\n", szFileName);
+            return -1;
+        }
     }
 
     if (strstr(szFileName, "XXXXXX") == NULL)
+    {
+        size_t len = strlen(szFileName);
+        if (len + sizeof("_XXXXXX") > MAX_FILE_PATH_LEN)
+        {
+            return -1;
+        }
         strcat(szFileName, "_XXXXXX");
+    }
 
     iFD = mkstemp(szFileName);
     if (-1 == iFD)
     {
         // BUG("Failed to create the temp file Name[%s] errno[%d : %s]\n",szFileName,errno,strerror(errno));
-        return 0;
+        return -1;
     }
     else
     {
@@ -569,7 +648,7 @@ int main(int argc, char **argv)
     int fd = 0;
     int fdFax = -1;
     int i = 0;
-    FILE *pFilePtrFax;
+    FILE *pFilePtrFax = NULL;
     cups_raster_t *cups_raster;
     ppd_file_t *ppd;
 
@@ -597,17 +676,24 @@ int main(int argc, char **argv)
         i++;
     }
 
-    snprintf(hpFileName, sizeof(hpFileName), "%s/hp_%s_fax_Log_XXXXXX", CUPS_TMP_DIR, argv[2]);
+    {
+        const char *safe_user_name = is_safe_path_component(argv[2]) ? argv[2] : "unknown";
+        snprintf(hpFileName, sizeof(hpFileName), "%s/hp_%s_fax_Log_XXXXXX", CUPS_TMP_DIR, safe_user_name);
+    }
 
     fdFax = createTempFile(hpFileName, &pFilePtrFax);
-    if (fdFax < 0)
+    if (fdFax < 0 || pFilePtrFax == NULL)
     {
         BUG("ERROR: Unable to open Fax output file - %s for writing\n", hpFileName);
+        if (fd != 0)
+        {
+            close(fd);
+        }
         return 1;
     }
     else
     {
-        chmod(hpFileName, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+        fchmod(fileno(pFilePtrFax), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
     }
     cups_raster = cupsRasterOpen(fd, CUPS_RASTER_READ);
     if (cups_raster == NULL)
@@ -617,12 +703,25 @@ int main(int argc, char **argv)
         {
             close(fd);
         }
+        fclose(pFilePtrFax);
+        unlink(hpFileName);
         // closeFilter();
         return 1;
     }
     char szEnumField[10] = "", szCountField[10] = "", *szStringField = NULL, szField[128] = "";
     m_ulCookie = 0;
     m_ptJetlibStream = HP_NewStream(MAX_BUFF_SIZE, m_ulCookie);
+    if (m_ptJetlibStream == NULL)
+    {
+        cupsRasterClose(cups_raster);
+        if (fd != 0)
+        {
+            close(fd);
+        }
+        fclose(pFilePtrFax);
+        unlink(hpFileName);
+        return 1;
+    }
     //this part will be taken care in cdmfax.py
     /*
     clearStream();
@@ -643,6 +742,9 @@ int main(int argc, char **argv)
     */
     //write(fdFax,PJLExit,sizeof(PJLExit));
 
+    HP_FinishStream(m_ptJetlibStream);
+    m_ptJetlibStream = NULL;
+
     cupsRasterClose(cups_raster);
 
     // DBG("hpcupscdmfax: Send data to stdout \n");
@@ -653,7 +755,12 @@ int main(int argc, char **argv)
         close(fd);
     }
 
-    if (fdFax > 0)
+    if (pFilePtrFax != NULL)
+    {
+        fclose(pFilePtrFax);
+        unlink(hpFileName);
+    }
+    else if (fdFax >= 0)
     {
         close(fdFax);
         unlink(hpFileName);

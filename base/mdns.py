@@ -42,18 +42,25 @@ QTYPE_TXT = 16
 QTYPE_SRV = 33
 QTYPE_AAAA = 28
 QTYPE_PTR = 12
+QTYPE_NSEC = 47
 
 QCLASS_IN = 1
 
 # Caller needs to ensure, data should be in string format.
 def read_utf8(offset, data, l):
+    if offset + l > len(data):
+        raise ValueError("Truncated mDNS record (offset=%d len=%d bufsize=%d)" % (offset, l, len(data)))
     return offset+l, data[offset:offset+l]
 
 def read_data(offset, data, l):
+    if offset + l > len(data):
+        raise ValueError("Truncated mDNS record (offset=%d len=%d bufsize=%d)" % (offset, l, len(data)))
     return offset+l, data[offset:offset+l]
 
 def read_data_unpack(offset, data, fmt):
     l = struct.calcsize(fmt)
+    if offset + l > len(data):
+        raise ValueError("Truncated mDNS record (offset=%d len=%d bufsize=%d)" % (offset, l, len(data)))
     return offset+l, struct.unpack(fmt, to_bytes_latin(data[offset:offset+l]))
 
 def read_name(offset, data):
@@ -63,6 +70,10 @@ def read_name(offset, data):
     first = off
 
     while True:
+        if off >= len(data):
+            log.error("Truncated mDNS name at 0x%04x" % off)
+            break
+
         l = ord(data[off:off+1])
         off += 1
 
@@ -76,6 +87,10 @@ def read_name(offset, data):
             result = ''.join([result, utf8, '.'])
 
         elif t == 0xC0:
+            if off >= len(data):
+                log.error("Truncated mDNS name pointer at 0x%04x" % off)
+                break
+
             if next < 0:
                 next = off + 1
 
@@ -208,9 +223,15 @@ def createSocketsWithsetOption(ttl=4):
         pass
 
     try:
+        # Without binding to the mDNS port and joining the multicast group,
+        # replies sent by responders to 224.0.0.251:5353 are never delivered
+        # to this socket, so no devices would ever be found.
+        s.bind(('', 5353))
         s.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_TTL, ttl)
-        s.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_IF, socket.inet_aton(intf) + socket.inet_aton('0.0.0.0'))
-        s.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_LOOP ,1)
+        s.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_IF, socket.inet_aton(intf))
+        s.setsockopt(socket.SOL_IP, socket.IP_MULTICAST_LOOP ,0)
+        s.setsockopt(socket.SOL_IP, socket.IP_ADD_MEMBERSHIP,
+                     socket.inet_aton('224.0.0.251') + socket.inet_aton('0.0.0.0'))
     except Exception as e:
         log.error("Unable to setup multicast socket for mDNS: %s" % e)
         if s:
@@ -299,9 +320,15 @@ def updateReceivedData(data, answers):
             offset, result = read_data(offset, data, 16)
             log.debug("AAAA: %s" % repr(result))
 
+        elif info[0] == QTYPE_NSEC:
+            offset, result = read_data(offset, data, info[3])
+            log.debug("NSEC: %s" % repr(result))
+
         else:
-            log.error("Unknown DNS record type (%d)." % info[0])
-            break
+            # Unhandled type: skip its rdata and keep parsing the remaining
+            # records instead of discarding the whole packet.
+            log.debug("Unknown DNS record type (%d), skipping." % info[0])
+            offset, _ = read_data(offset, data, info[3])
     return y, answers
 
 
@@ -348,8 +375,11 @@ def detectNetworkDevices(ttl=4, timeout=10):
         data, addr = s.recvfrom(16384)
         data = to_string_latin(data)
         if data:
-            y, answers = updateReceivedData(data, answers)
-            found_devices[y.get('ip')] = y
+            try:
+                y, answers = updateReceivedData(data, answers)
+                found_devices[y.get('ip')] = y
+            except Exception as e:
+                log.error("Malformed mDNS response from %s: %s" % (repr(addr), e))
 
     log.debug("Found %d devices" % len(found_devices))
     s.close()

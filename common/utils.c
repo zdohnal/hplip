@@ -301,14 +301,41 @@ void unload_library(void *pLibHandler)
         BUG("Invalid Library hanlder pLibHandler = NULL.\n");
 }
 
+int is_safe_path_component(const char *s)
+{
+    if (s == NULL || s[0] == '\0')
+        return 0;
+
+    return strchr(s, '/') == NULL;
+}
+
 int createTempFile(char* szFileName, FILE** pFilePtr)
 {
     int iFD = -1;
 
+    if (pFilePtr != NULL)
+    {
+        *pFilePtr = NULL;
+    }
+
     if (szFileName == NULL || szFileName[0] == '\0' || pFilePtr == NULL)
     {
         BUG("Invalid Filename/ pointer\n");
-        return 0;
+        return -1;
+    }
+
+    /* Defense in depth: callers should already validate untrusted
+     * components with is_safe_path_component() before building this
+     * template; reject any residual directory traversal here too. */
+    {
+        const char *base = strrchr(szFileName, '/');
+        if (base != NULL &&
+            (strstr(base + 1, "..") != NULL || strchr(base + 1, '/') != NULL ||
+             strstr(szFileName, "/..") != NULL || strncmp(szFileName, "..", 2) == 0))
+        {
+            BUG("Rejected suspicious template: [%s]\n", szFileName);
+            return -1;
+        }
     }
 
     if (strstr(szFileName,"XXXXXX") == NULL)
@@ -318,7 +345,7 @@ int createTempFile(char* szFileName, FILE** pFilePtr)
     if(-1 == iFD)
     {
         BUG("Failed to create the temp file Name[%s] errno[%d : %s]\n",szFileName,errno,strerror(errno));
-        return 0;
+        return -1;
     }
     else
     {

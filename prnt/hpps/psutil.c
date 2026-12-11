@@ -225,7 +225,9 @@ void seekpage(int p)
 	       break;
 	    }
       } else
-	 for (end = start; !isspace(*end); end++);
+	 for (end = start; !isspace(*end); end++)
+	    if (*end == '\0')
+	       message(FATAL, "Bad page label while seeking page %d\n", p);
       strncpy(pagelabel, start, end-start);
       pagelabel[end-start] = '\0';
       pageno = atoi(end);

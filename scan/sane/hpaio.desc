@@ -154,6 +154,15 @@
 :model "HP Color LaserJet Enterprise MFP x677s"
 :status :good
 
+:model "HP Color LaserJet Enterprise MFP x778"
+:status :good
+
+:model "HP Color LaserJet Enterprise MFP x77823"
+:status :good
+
+:model "HP Color LaserJet Enterprise MFP x77830"
+:status :good
+
 :model "HP Color LaserJet Enterprise x67755dn"
 :status :good
 
@@ -182,6 +191,12 @@
 :status :good
 
 :model "HP Color LaserJet Managed Flow MFP e87660z"
+:status :good
+
+:model "HP Color LaserJet Managed MFP 4801fw"
+:status :good
+
+:model "HP Color LaserJet Managed MFP e47635fw"
 :status :good
 
 :model "HP Color LaserJet Managed MFP e67650dh"
@@ -260,6 +275,9 @@
 :status :good
 
 :model "HP Color LaserJet Managed MFP e87770"
+:status :good
+
+:model "HP Color LaserJet Managed MFP x47635fw"
 :status :good
 
 :model "HP Color LaserJet MFP m277c6"
@@ -1291,6 +1309,9 @@
 :model "HP Deskjet Plus Ink Advantage 6500 Series"
 :status :good
 
+:model "HP Dex Color MFP d47635fw"
+:status :good
+
 :model "HP Dex Color MFP d57945"
 :status :good
 
@@ -1901,6 +1922,15 @@
 :status :good
 
 :model "HP LaserJet Enterprise MFP x62757dn"
+:status :good
+
+:model "HP LaserJet Enterprise MFP x728"
+:status :good
+
+:model "HP LaserJet Enterprise MFP x72826"
+:status :good
+
+:model "HP LaserJet Enterprise MFP x72831"
 :status :good
 
 :model "HP LaserJet m1005 Multifunction Printer"

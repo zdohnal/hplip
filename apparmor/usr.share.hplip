@@ -25,6 +25,9 @@
   /{,usr/}bin/chmod rix,
   /{,usr/}bin/xauth rix,
   /{,usr/}bin/bash rix,
+  /{,usr/}bin/bwrap PUx,
+  signal (send) peer=bwrap,
+  signal (send) peer=unpriv_bwrap,
   /run/utmp rwk,
   /{,usr/}bin/true rix,
   /bin/dash rix,
@@ -85,6 +88,8 @@
   /{,usr/}bin/su rix,
   /usr/lib{,32,64}/python{2.[4-7],3.[0-4]}/**.{pyc,so} rw,
   /usr/libexec/sudo/* rix,
+  /usr/lib/cargo/bin/** rix,
+  /{,usr/}bin/gnu* rix,
 }
 
 

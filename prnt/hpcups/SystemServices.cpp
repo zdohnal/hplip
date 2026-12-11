@@ -38,11 +38,12 @@ SystemServices::SystemServices(int iLogLevel, int job_id, char* user_name) : m_i
     if (iLogLevel & SAVE_OUT_FILE)
     {
         char    fname[MAX_FILE_PATH_LEN];
-        sprintf(fname, "%s/hpcups_%s_out_job%d_XXXXXX",CUPS_TMP_DIR, user_name, job_id);
+        const char *safe_user_name = is_safe_path_component(user_name) ? user_name : "unknown";
+        sprintf(fname, "%s/hpcups_%s_out_job%d_XXXXXX",CUPS_TMP_DIR, safe_user_name, job_id);
         createTempFile(fname, &m_fp);
         if (m_fp)
         {
-            chmod(fname, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+            fchmod(fileno(m_fp), S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
         }
     }
 }
